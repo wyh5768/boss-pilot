@@ -4,8 +4,8 @@
 // @version      1.0.0
 // @description  在BOSS直聘平台自动筛选匹配关键词的职位，并自动点击"立即沟通"按钮
 // @author       findWorkHelper
-// @match        https://www.zhipin.com/web/geek/job*
-// @match        https://www.zhipin.com/web/geek/chat*
+// @match        https://www.zhipin.com/*
+// @match        https://zhipin.com/*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_deleteValue
@@ -2285,43 +2285,73 @@
         if (initialized) return;
         initialized = true;
 
-        Logger.log('BOSS直聘自动沟通助手 v1.0.0 已加载');
+        // 在页面角落显示加载指示器（帮助确认脚本已注入）
+        const badge = document.createElement('div');
+        badge.id = 'boss-auto-loading-badge';
+        badge.textContent = 'BOSS助手加载中...';
+        badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:999999;background:#409eff;color:#fff;padding:4px 10px;border-radius:4px;font-size:12px;font-family:sans-serif;';
+        document.body.appendChild(badge);
 
-        // 加载配置
-        const config = ConfigStore.load();
-        Logger.log(`配置已加载: ${config.keywords.length} 个关键词, 延迟 ${config.minDelaySec}-${config.maxDelaySec} 秒`);
+        try {
+            Logger.log('BOSS直聘自动沟通助手 v1.0.0 已加载');
 
-        // 初始化 UI 面板
-        UIPanel.init();
+            // 检查是否在正确的页面
+            const url = window.location.href;
+            Logger.log(`当前页面: ${url}`);
 
-        // 执行初步扫描以发现选择器
-        JobScanner.discoverCardSelector();
+            // 加载配置
+            const config = ConfigStore.load();
+            Logger.log(`配置已加载: ${config.keywords.length} 个关键词, 延迟 ${config.minDelaySec}-${config.maxDelaySec} 秒`);
 
-        // 初始化反检测层
-        AntiDetection.initVisibilityListener();
-        AntiDetection.startScrollTimer();
+            // 初始化 UI 面板
+            UIPanel.init();
+            badge.textContent = 'BOSS助手 ✅';
+            setTimeout(() => { if (badge.parentNode) badge.remove(); }, 2000);
 
-        // 初始化弹窗处理
-        PopupHandler.init();
+            // 执行初步扫描以发现选择器
+            JobScanner.discoverCardSelector();
 
-        // 启动 DOM 监听
-        initObserver();
+            // 初始化反检测层
+            AntiDetection.initVisibilityListener();
+            AntiDetection.startScrollTimer();
 
-        // 如果配置为自动启动，则开始
-        if (config.enabled) {
-            Logger.log('自动启动模式，开始扫描...');
-            Scheduler.start();
+            // 初始化弹窗处理
+            PopupHandler.init();
+
+            // 启动 DOM 监听
+            initObserver();
+
+            // 如果配置为自动启动，则开始
+            if (config.enabled) {
+                Logger.log('自动启动模式，开始扫描...');
+                Scheduler.start();
+            }
+
+            Logger.log('初始化完成 ✅', 'success');
+        } catch (err) {
+            console.error('[BOSS助手] 初始化失败:', err);
+            Logger.log('初始化失败: ' + err.message, 'error');
+            badge.textContent = 'BOSS助手 ❌ 初始化失败，请查看控制台';
+            badge.style.background = '#f56c6c';
+            // 不自动移除错误提示
         }
-
-        Logger.log('初始化完成 ✅', 'success');
     }
 
     // 启动初始化
+    function tryInit() {
+        // 等待 body 就绪
+        if (!document.body) {
+            setTimeout(tryInit, 200);
+            return;
+        }
+        init();
+    }
+
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
+        document.addEventListener('DOMContentLoaded', tryInit);
     } else {
-        // DOM 已加载（SPA 场景），延迟一段时间确保 React 渲染完成
-        setTimeout(init, 1500);
+        // DOM 已加载，但 body 可能在 SPA 中尚未挂载
+        setTimeout(tryInit, 1500);
     }
 
 })();
