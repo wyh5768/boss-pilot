@@ -835,7 +835,9 @@
                         </div>
                         <div class="btn-row" style="margin-top:6px;">
                             <button class="btn" style="background:#909399;color:#fff;flex:1;"
-                                    id="btn-reset-config">↺ 恢复默认配置</button>
+                                    id="btn-reset-config">↺ 恢复默认</button>
+                            <button class="btn" style="background:#606266;color:#fff;flex:1;"
+                                    id="btn-clear-log">🗒 清空日志</button>
                         </div>
                     </div>
 
@@ -883,6 +885,7 @@
                 btnStop: s.getElementById('btn-stop'),
                 btnClear: s.getElementById('btn-clear'),
                 btnResetConfig: s.getElementById('btn-reset-config'),
+                btnClearLog: s.getElementById('btn-clear-log'),
                 logArea: s.getElementById('log-area'),
             };
         }
@@ -1094,6 +1097,12 @@
                     refreshUI(config);
                     Logger.log('已恢复默认配置');
                 }
+            });
+
+            // 清空日志
+            dom.btnClearLog.addEventListener('click', () => {
+                if (dom.logArea) dom.logArea.innerHTML = '<div class="log-entry info">日志已清空</div>';
+                Logger.clear();
             });
         }
 
