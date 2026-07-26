@@ -2239,6 +2239,7 @@
         if (initialized) return;
         initialized = true;
 
+        // 安全检查：只在职位搜索页初始化，避免在其他页面干扰
         const url = window.location.href;
         const isJobPage = url.includes('/web/geek/job') || url.includes('/geek/job');
         if (!isJobPage) {
@@ -2253,46 +2254,31 @@
             const config = ConfigStore.load();
             console.log('[BOSS助手] 配置已加载:', config.keywords.length, '个关键词');
 
-            // 先跑 DOM 诊断（在创建面板之前）
-            setTimeout(() => {
-                var report = [];
-                report.push('--- DOM诊断 ---');
-                report.push('URL: ' + url);
-                if (url.indexOf('read://') === 0) report.push('⚠ 阅读模式!');
-
-                var iframes = document.querySelectorAll('iframe');
-                report.push('iframe: ' + iframes.length);
-
-                var foundSels = [];
-                var sels = ['[data-lid]','[class*="job-card"]','.job-card-wrapper','.job-primary','li[class*="job"]','[class*="card"]','[class*="result"]','[class*="list-item"]'];
-                sels.forEach(function(s) {
-                    var n = document.querySelectorAll(s).length;
-                    if (n > 0) foundSels.push(s + ': ' + n);
-                });
-                report.push(foundSels.length > 0 ? foundSels.join(', ') : '无匹配选择器!');
-
-                var btns = 0;
-                var btnTexts = [];
-                document.querySelectorAll('a, button, span').forEach(function(el) {
-                    var t = el.textContent.trim();
-                    if (t === '立即沟通' || t === '沟通' || t.indexOf('沟通') >= 0) {
-                        btns++;
-                        if (btnTexts.length < 5) btnTexts.push(t);
-                    }
-                });
-                report.push('沟通按钮: ' + btns + (btnTexts.length > 0 ? ' (' + btnTexts.join(', ') + ')' : ''));
-
-                var bodyText = document.body ? document.body.innerText.substring(0, 120) : '';
-                report.push('页面文本: ' + bodyText.replace(/\n/g, ' '));
-
-                report.push('--- 诊断结束 ---');
-
-                // 输出到日志面板
-                report.forEach(function(r) { Logger.log(r); });
-            }, 1200);
-
             // 初始化 UI 面板
             UIPanel.init();
+            console.log('[BOSS助手] 配置面板已就绪');
+
+            // DOM 诊断（面板就绪 2 秒后输出到日志区）
+            setTimeout(function() {
+                Logger.log('--- DOM诊断 ---', 'info');
+                Logger.log('iframe数: ' + document.querySelectorAll('iframe').length);
+                var tests = ['[data-lid]','.job-card-wrapper','.job-primary','li[class*="job"]','[class*="card"]','[class*="result"]'];
+                var has = false;
+                tests.forEach(function(s) {
+                    var n = document.querySelectorAll(s).length;
+                    if (n > 0) { Logger.log('  ' + s + ': ' + n); has = true; }
+                });
+                if (!has) Logger.log('  所有选择器匹配0! 页面可能是iframe加载', 'warn');
+                var allEl = document.querySelectorAll('a,button,span');
+                var btnCount = 0;
+                allEl.forEach(function(el) {
+                    var t = el.textContent.trim();
+                    if (t.indexOf('沟')>=0 || t.indexOf('通')>=0) { btnCount++; }
+                });
+                Logger.log('含沟/通按钮: ' + btnCount);
+                Logger.log('body文本: ' + (document.body?document.body.innerText.substring(0,100):'无').replace(/\n/g,' '));
+                Logger.log('--- 诊断结束 ---');
+            }, 2000);
 
             // 执行初步扫描以发现选择器（仅发现，不自动执行）
             JobScanner.discoverCardSelector();
