@@ -2227,47 +2227,59 @@
 
             Logger.log('点击卡片: ' + job.title);
 
-            // === 策略1：直接调用React内部处理器（绕过合成事件系统） ===
-            var reactClicked = false;
+            // === 策略1：直接调用React/Vue内部处理器（绕过合成事件系统） ===
+            var internalClicked = false;
             try {
-                // 查找React Fiber节点（React 16+在生产环境用__reactFiber$前缀）
-                var fiberKey = Object.keys(card).find(function(k) {
+                // React: __reactFiber$xxx, Vue2: __vue__, Vue3: __vue_app__
+                var reactKey = Object.keys(card).find(function(k) {
                     return k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$');
                 });
-                if (fiberKey) {
-                    var fiber = card[fiberKey];
-                    // 遍历Fiber树找onClick（向上到祖先也不放过，事件委托可能在父级）
+                var vueKey = Object.keys(card).find(function(k) {
+                    return k === '__vue__' || k.startsWith('__vnode');
+                });
+
+                if (reactKey) {
+                    var fiber = card[reactKey];
                     var node = fiber;
                     var depth = 0;
                     while (node && depth < 20) {
                         var props = node.memoizedProps || node.pendingProps || {};
                         if (typeof props.onClick === 'function') {
-                            // 构造一个最小化的合成事件对象
-                            var r = card.getBoundingClientRect();
-                            var fakeEvent = {
+                            var rr = card.getBoundingClientRect();
+                            props.onClick({
                                 nativeEvent: new MouseEvent('click', { bubbles: true }),
-                                target: card,
-                                currentTarget: card,
-                                clientX: r.left + r.width / 2,
-                                clientY: r.top + r.height / 2,
-                                preventDefault: function() {},
-                                stopPropagation: function() {},
-                            };
-                            Logger.log('✔ 找到React onClick，直接调用 (depth=' + depth + ')', 'success');
-                            try { props.onClick(fakeEvent); reactClicked = true; } catch(e) {
-                                Logger.log('React onClick调用异常: ' + e.message, 'error');
-                            }
+                                target: card, currentTarget: card,
+                                clientX: rr.left + rr.width/2, clientY: rr.top + rr.height/2,
+                                preventDefault: function(){}, stopPropagation: function(){},
+                            });
+                            internalClicked = true;
+                            Logger.log('✔ React onClick (depth=' + depth + ')', 'success');
                             break;
                         }
-                        node = node.return; // 向上找父Fiber
+                        node = node.return;
                         depth++;
                     }
-                    if (!reactClicked) Logger.log('未找到React onClick处理器 (遍历了' + depth + '层)', 'warn');
+                    if (!internalClicked) Logger.log('React fiber存在但无onClick', 'warn');
+                } else if (vueKey) {
+                    // Vue 2/3: __vue__ 或 __vnode
+                    var vm = card[vueKey];
+                    // Vue 3: vnode.props.onClick, Vue 2: vm.$listeners.click
+                    if (vm && vm.props && typeof vm.props.onClick === 'function') {
+                        vm.props.onClick(new MouseEvent('click', { bubbles: true }));
+                        internalClicked = true;
+                        Logger.log('✔ Vue3 onClick', 'success');
+                    } else if (vm && vm.$listeners && typeof vm.$listeners.click === 'function') {
+                        vm.$listeners.click(new MouseEvent('click', { bubbles: true }));
+                        internalClicked = true;
+                        Logger.log('✔ Vue2 $listeners.click', 'success');
+                    } else {
+                        Logger.log('Vue实例存在但无click处理器', 'warn');
+                    }
                 } else {
-                    Logger.log('未找到React fiber (__reactFiber$)', 'warn');
+                    Logger.log('未找到React/Vue fiber', 'warn');
                 }
             } catch(e) {
-                Logger.log('React fiber查找失败: ' + e.message, 'error');
+                Logger.log('Fiber查找异常: ' + e.message, 'error');
             }
 
             // === 策略2：找卡片内所有可点击元素，原生click ===
