@@ -2314,7 +2314,44 @@
                     contactBtn.style.outline = '2px solid #67c23a';
                     contactBtn.style.outlineOffset = '2px';
                     queue.shift();
-                    timerId = setTimeout(processNext, 1500 + Math.random() * 2000);
+
+                    // 关闭弹出的聊天对话框，然后继续下一个
+                    setTimeout(function() {
+                        // 找聊天窗口的关闭按钮（通常是个 × 或者 .close-btn）
+                        var closeBtn = document.querySelector('.dialog-chat .dialog-close')
+                                    || document.querySelector('.chat-dialog .close')
+                                    || document.querySelector('[class*="chat"] [class*="close"]')
+                                    || document.querySelector('.dialog-container .dialog-close')
+                                    || document.querySelector('.boss-dialog .dialog-close')
+                                    || document.querySelector('.van-dialog__close');
+                        // 更通用的方式：找聊天弹窗内的关闭图标
+                        if (!closeBtn) {
+                            var dialogs = document.querySelectorAll('[class*="dialog"], [class*="chat"], [class*="modal"], [class*="drawer"]');
+                            for (var di = 0; di < dialogs.length; di++) {
+                                var d = dialogs[di];
+                                if (d.offsetWidth > 0 && d.offsetHeight > 0) {
+                                    // 找里面的关闭按钮
+                                    var cb2 = d.querySelector('[class*="close"], .van-icon-cross, [class*="cancel"]');
+                                    if (cb2) { closeBtn = cb2; break; }
+                                    // 找右上角的 svg 或小按钮
+                                    var all = d.querySelectorAll('svg, i, span, button');
+                                    for (var ai = 0; ai < all.length; ai++) {
+                                        var ael = all[ai];
+                                        var at = (ael.textContent||'').trim();
+                                        if (at === '×' || at === '✕' || at === '关闭') {
+                                            closeBtn = ael; break;
+                                        }
+                                    }
+                                    if (closeBtn) break;
+                                }
+                            }
+                        }
+                        if (closeBtn) {
+                            closeBtn.click();
+                            Logger.log('已关闭聊天窗口');
+                        }
+                        timerId = setTimeout(processNext, 1500 + Math.random() * 1000);
+                    }, 1500);
                 } else if (retryCount < 1) {
                     // 没找到，重试一次（可能面板渲染慢）
                     Logger.log('未找到沟通按钮，1秒后重试...', 'warn');
