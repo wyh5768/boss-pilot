@@ -1283,8 +1283,9 @@
 
         // 公司名称选择器
         const COMPANY_SELECTORS = [
-            '.company-name', '.company-text', '.boss-logo + .company',
+            '.company-name', '.company-text', '.boss-logo ~ .company',
             '.company-tag', 'a[class*="company"]', '[class*="company-name"]',
+            '.company-info', 'h3[class*="name"] a',
         ];
 
         // 薪资选择器
@@ -1480,15 +1481,21 @@
 
             for (const root of searchRoots) {
                 const els = root.querySelectorAll(ALL_CLICKABLE);
+                // 精确匹配：优先找完全等于"立即沟通"的元素
                 for (const el of els) {
                     const text = (el.textContent || '').trim();
-                    if (!text) continue;
-                    if (CONTACT_BTN_TEXTS.some(t => text === t)) return el;
+                    if (text === '立即沟通' || text === '沟通' || text === '继续沟通' || text === '立即联系') {
+                        return el;
+                    }
                 }
+                // 包含匹配：包含"沟通"但不包含干扰词
                 for (const el of els) {
                     const text = (el.textContent || '').trim();
                     if (!text) continue;
-                    if (text.includes('沟通') && !SKIP_BTN_TEXTS.some(t => text.includes(t))) return el;
+                    if (text.includes('沟通') && !SKIP_BTN_TEXTS.some(t => text.includes(t))
+                        && !text.includes('收藏') && !text.includes('分享') && !text.includes('举报')) {
+                        return el;
+                    }
                 }
             }
 
@@ -1497,26 +1504,34 @@
             let bestEl = null;
             let bestDist = Infinity;
 
+            // 收集所有含"沟通"的可见元素
+            const candidates = [];
             const allElements = document.querySelectorAll('a, button, span, div');
             for (const el of allElements) {
                 const text = (el.textContent || '').trim();
-                if (!CONTACT_BTN_TEXTS.some(t => text === t) && !text.includes('沟通')) continue;
+                // 精确匹配优先
+                const isExact = (text === '立即沟通' || text === '沟通' || text === '继续沟通');
+                if (!isExact && !text.includes('沟通')) continue;
                 if (SKIP_BTN_TEXTS.some(t => text.includes(t))) continue;
-                // 只考虑可见元素
+                // 排除干扰词
+                if (text.includes('收藏') || text.includes('分享') || text.includes('举报')) continue;
                 const rect = el.getBoundingClientRect();
                 if (rect.width === 0 || rect.height === 0) continue;
-                // 计算与卡片中心的距离（仅考虑垂直方向，同一行优先）
                 const cardMidY = cardRect.top + cardRect.height / 2;
                 const elMidY = rect.top + rect.height / 2;
                 const dist = Math.abs(elMidY - cardMidY);
-                // 必须在合理范围内（垂直距离不超过卡片高度*3）
-                if (dist < cardRect.height * 3 && dist < bestDist) {
-                    bestDist = dist;
-                    bestEl = el;
+                if (dist < cardRect.height * 3) {
+                    // 精确匹配权重更高（分数更低）
+                    const score = dist + (isExact ? 0 : 500);
+                    candidates.push({ el, score, dist, text, isExact });
                 }
             }
 
-            return bestEl;
+            // 按分数排序（分数越低越好）
+            candidates.sort(function(a, b) { return a.score - b.score; });
+            if (candidates.length > 0) return candidates[0].el;
+
+            return null;
         }
 
         // ---- 检查按钮是否可点击 ----
