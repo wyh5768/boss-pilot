@@ -2227,41 +2227,57 @@
 
             Logger.log('点击卡片: ' + job.title);
 
-            // BOSS React: 需要找到真正绑定事件的元素
-            // 尝试1: 找卡片内所有a标签，逐一触发
-            var links = card.querySelectorAll('a');
-            for (var li = 0; li < links.length; li++) {
-                try { links[li].click(); } catch(e) {}
-            }
-
-            // 尝试2: 对整个卡片派发完整鼠标事件序列（带坐标）
+            // 关键：用 elementFromPoint 找到真实鼠标点击会命中的元素
+            // 模拟人类操作最准确的方式
             var r = card.getBoundingClientRect();
             var midX = r.left + r.width / 2;
             var midY = r.top + r.height / 2;
+
+            // 确保卡片在可视区域内（滚动主容器）
+            card.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+
+            // 获取坐标处实际可见的最上层元素（模拟真实点击命中测试）
+            var realTarget = document.elementFromPoint(midX, midY);
+            if (realTarget && card.contains(realTarget)) {
+                // 如果命中的是文字节点内的元素，尝试找其可点击父级
+                var target = realTarget;
+                while (target && target !== card && target.tagName !== 'A') {
+                    target = target.parentElement;
+                }
+                if (target && target.tagName === 'A' && card.contains(target)) {
+                    realTarget = target;
+                }
+            } else {
+                // elementFromPoint 失败（元素不在视口内），回退到卡片本身
+                realTarget = card;
+            }
+
+            // 高亮目标元素 2 秒
+            realTarget.style.outline = '3px solid #e6a23c';
+            realTarget.style.outlineOffset = '2px';
+            var _target = realTarget;
+            setTimeout(function() { _target.style.outline = ''; _target.style.outlineOffset = ''; }, 2000);
+
+            // 派发完整事件序列到真实目标元素
             try {
-                card.dispatchEvent(new PointerEvent('pointerdown', {
-                    bubbles: true, cancelable: true,
-                    clientX: midX, clientY: midY, pointerId: 1, pointerType: 'mouse', isPrimary: true,
-                }));
-                card.dispatchEvent(new PointerEvent('pointerup', {
-                    bubbles: true, cancelable: true,
-                    clientX: midX, clientY: midY, pointerId: 1, pointerType: 'mouse', isPrimary: true,
-                }));
-                card.dispatchEvent(new MouseEvent('mousedown', {
-                    bubbles: true, cancelable: true,
-                    clientX: midX, clientY: midY, button: 0,
-                }));
-                card.dispatchEvent(new MouseEvent('mouseup', {
-                    bubbles: true, cancelable: true,
-                    clientX: midX, clientY: midY, button: 0,
-                }));
-                card.dispatchEvent(new MouseEvent('click', {
-                    bubbles: true, cancelable: true,
-                    clientX: midX, clientY: midY, button: 0,
-                }));
+                ['pointerover', 'mouseover', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(type) {
+                    var opts = {
+                        bubbles: true, cancelable: true, view: window,
+                        clientX: midX, clientY: midY, button: 0,
+                    };
+                    if (type.startsWith('pointer')) {
+                        opts.pointerId = 1;
+                        opts.pointerType = 'mouse';
+                        opts.isPrimary = true;
+                    }
+                    realTarget.dispatchEvent(type.startsWith('pointer')
+                        ? new PointerEvent(type, opts)
+                        : new MouseEvent(type, opts));
+                });
             } catch(e) {}
 
-            // 尝试3: 原生click兜底
+            // 兜底
+            try { realTarget.click(); } catch(e) {}
             try { card.click(); } catch(e) {}
 
             // 步骤2: 等待右侧面板渲染，然后找"立即沟通"按钮
