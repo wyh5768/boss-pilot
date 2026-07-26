@@ -710,14 +710,11 @@
 
                 <!-- 主体 -->
                 <div class="body">
-                    <!-- 启用开关 -->
+                    <!-- 操作按钮（置顶） -->
                     <div class="section">
-                        <div class="toggle-row">
-                            <label>启用自动沟通</label>
-                            <label class="switch">
-                                <input type="checkbox" id="toggle-enabled" ${config.enabled ? 'checked' : ''}>
-                                <span class="slider"></span>
-                            </label>
+                        <div class="btn-row">
+                            <button class="btn btn-success" id="btn-start">▶ 开始</button>
+                            <button class="btn btn-warning" id="btn-stop" disabled>⏸ 停止</button>
                         </div>
                     </div>
 
@@ -838,11 +835,9 @@
                         </div>
                     </div>
 
-                    <!-- 操作按钮 -->
+                    <!-- 辅助按钮 -->
                     <div class="section">
                         <div class="btn-row">
-                            <button class="btn btn-success" id="btn-start">▶ 开始</button>
-                            <button class="btn btn-warning" id="btn-stop" disabled>⏸ 停止</button>
                             <button class="btn btn-danger" id="btn-clear">🗑 清除记录</button>
                         </div>
                         <div class="btn-row" style="margin-top:6px;">
@@ -877,7 +872,6 @@
                 header: s.getElementById('header'),
                 btnMin: s.getElementById('btn-min'),
                 btnClose: s.getElementById('btn-close'),
-                toggleEnabled: s.getElementById('toggle-enabled'),
                 inputKw: s.getElementById('input-kw'),
                 btnAddKw: s.getElementById('btn-add-kw'),
                 kwTags: s.getElementById('kw-tags'),
@@ -1114,10 +1108,8 @@
                 const config = ConfigStore.load();
                 config.enabled = true;
                 ConfigStore.save(config);
-                dom.toggleEnabled.checked = true;
                 updateStartStopButtons(config);
                 Logger.log('▶ 开始自动沟通', 'success');
-                // Scheduler.start(); — 后续连接
                 if (typeof Scheduler !== 'undefined' && Scheduler.start) {
                     Scheduler.start();
                 }
@@ -1127,7 +1119,6 @@
                 const config = ConfigStore.load();
                 config.enabled = false;
                 ConfigStore.save(config);
-                dom.toggleEnabled.checked = false;
                 updateStartStopButtons(config);
                 Logger.log('⏸ 已停止自动沟通', 'warn');
                 if (typeof Scheduler !== 'undefined' && Scheduler.stop) {
@@ -1184,8 +1175,6 @@
         }
 
         function refreshUI(config) {
-            if (!dom.toggleEnabled) return;
-            dom.toggleEnabled.checked = config.enabled;
             dom.rangeMin.value = config.minDelaySec;
             dom.rangeMax.value = config.maxDelaySec;
             dom.valMin.textContent = config.minDelaySec + 's';
@@ -2218,15 +2207,8 @@
             if (stats.clicked >= config.dailyLimit) {
                 Logger.log(`已达到每日沟通上限 (${config.dailyLimit})，自动停止`, 'warn');
                 stop();
-                // 更新 UI
                 config.enabled = false;
                 ConfigStore.save(config);
-                setTimeout(() => {
-                    // 通过 DOM 更新 toggle
-                    const toggle = document.querySelector('#boss-auto-panel-host')
-                        ?.shadowRoot?.getElementById('toggle-enabled');
-                    if (toggle) toggle.checked = false;
-                }, 100);
                 return;
             }
 
