@@ -949,11 +949,12 @@
             dom.toggleEnabled.addEventListener('change', () => {
                 const config = ConfigStore.load();
                 config.enabled = dom.toggleEnabled.checked;
-                debouncedSave(config);
+                ConfigStore.save(config);
                 updateStartStopButtons(config);
-                // 通知外部（后续 Scheduler 会监听此状态）
-                if (config.enabled && config.autoStart) {
-                    Logger.log('已启用自动沟通');
+                if (config.enabled) {
+                    if (typeof Scheduler !== 'undefined' && Scheduler.start) Scheduler.start();
+                } else {
+                    if (typeof Scheduler !== 'undefined' && Scheduler.stop) Scheduler.stop();
                 }
             });
 
