@@ -111,6 +111,7 @@
         const DEFAULT_CONFIG = {
             enabled: false,              // 总开关：是否启用自动沟通
             keywords: ['前端', 'React', 'Vue', 'JavaScript'], // 关键词列表
+            excludeKeywords: [],         // 排除关键词（含这些词的职位跳过）
             minDelaySec: 3,              // 最小延迟（秒）
             maxDelaySec: 15,             // 最大延迟（秒）
             dailyLimit: 50,              // 每日沟通上限
@@ -731,6 +732,17 @@
                         <div class="tag-wrap" id="kw-tags">${kwTags || '<span style="color:#999;font-size:12px;">暂无关键词（匹配所有职位）</span>'}</div>
                     </div>
 
+                    <!-- 排除关键词 -->
+                    <div class="section">
+                        <div class="section-title">🚫 排除关键词（含这些词的职位跳过）</div>
+                        <div style="display:flex;gap:4px;">
+                            <input type="text" id="input-exkw" placeholder="输入排除词后回车..."
+                                   style="flex:1;" maxlength="30">
+                            <button class="btn" id="btn-add-exkw" style="flex:0;padding:4px 10px;background:#f56c6c;color:#fff;">排除</button>
+                        </div>
+                        <div class="tag-wrap" id="exkw-tags">${(config.excludeKeywords||[]).length === 0 ? '<span style="color:#999;font-size:12px;">暂无排除词</span>' : (config.excludeKeywords||[]).map(k => `<span class="tag" style="background:#fef0f0;color:#f56c6c;">${escHtml(k)}<span class="tag-close" data-exkw="${escHtml(k)}">&times;</span></span>`).join('')}</div>
+                    </div>
+
                     <!-- 延迟设置 -->
                     <div class="section">
                         <div class="section-title">⏱ 延迟范围</div>
@@ -869,6 +881,9 @@
                 inputKw: s.getElementById('input-kw'),
                 btnAddKw: s.getElementById('btn-add-kw'),
                 kwTags: s.getElementById('kw-tags'),
+                inputExKw: s.getElementById('input-exkw'),
+                btnAddExKw: s.getElementById('btn-add-exkw'),
+                exKwTags: s.getElementById('exkw-tags'),
                 rangeMin: s.getElementById('range-min'),
                 rangeMax: s.getElementById('range-max'),
                 valMin: s.getElementById('val-min'),
@@ -975,6 +990,44 @@
                     ConfigStore.save(config);
                     refreshKeywordTags(config);
                     Logger.log(`已移除关键词: "${kw}"`);
+                }
+            });
+
+            // 添加排除关键词
+            function addExcludeKeyword(kw) {
+                kw = kw.trim();
+                if (!kw) return;
+                const config = ConfigStore.load();
+                if (!config.excludeKeywords) config.excludeKeywords = [];
+                if (config.excludeKeywords.includes(kw)) {
+                    Logger.log(`排除词 "${kw}" 已存在`, 'warn');
+                    return;
+                }
+                config.excludeKeywords.push(kw);
+                ConfigStore.save(config);
+                refreshExcludeKeywordTags(config);
+                Logger.log(`已添加排除词: "${kw}"`);
+            }
+            dom.btnAddExKw.addEventListener('click', () => {
+                addExcludeKeyword(dom.inputExKw.value);
+                dom.inputExKw.value = '';
+            });
+            dom.inputExKw.addEventListener('keydown', e => {
+                if (e.key === 'Enter') {
+                    addExcludeKeyword(dom.inputExKw.value);
+                    dom.inputExKw.value = '';
+                }
+            });
+            dom.exKwTags.addEventListener('click', e => {
+                if (e.target.classList.contains('tag-close')) {
+                    const kw = e.target.dataset.exkw;
+                    const config = ConfigStore.load();
+                    if (config.excludeKeywords) {
+                        config.excludeKeywords = config.excludeKeywords.filter(k => k !== kw);
+                    }
+                    ConfigStore.save(config);
+                    refreshExcludeKeywordTags(config);
+                    Logger.log(`已移除排除词: "${kw}"`);
                 }
             });
 
@@ -1107,6 +1160,17 @@
         }
 
         // ---- UI 辅助函数 ----
+        function refreshExcludeKeywordTags(config) {
+            if (!dom.exKwTags) return;
+            if (!config.excludeKeywords || config.excludeKeywords.length === 0) {
+                dom.exKwTags.innerHTML = '<span style="color:#999;font-size:12px;">暂无排除词</span>';
+            } else {
+                dom.exKwTags.innerHTML = config.excludeKeywords.map(k =>
+                    '<span class="tag" style="background:#fef0f0;color:#f56c6c;">' + escHtml(k) + '<span class="tag-close" data-exkw="' + escHtml(k) + '">&times;</span></span>'
+                ).join('');
+            }
+        }
+
         function refreshKeywordTags(config) {
             if (!dom.kwTags) return;
             if (config.keywords.length === 0) {
@@ -1131,6 +1195,7 @@
             dom.toggleScroll.checked = config.simulateScroll;
             dom.toggleDebug.checked = config.debugMode;
             refreshKeywordTags(config);
+            refreshExcludeKeywordTags(config);
             updateStartStopButtons(config);
 
             // 城市勾选
@@ -1712,6 +1777,15 @@
 
                     // 4. 关键词匹配
                     if (!matchKeywords(title, config.keywords)) continue;
+
+                    // 4.5. 排除关键词：标题或公司名含排除词则跳过
+                    if (config.excludeKeywords && config.excludeKeywords.length > 0) {
+                        var company = extractCompany(card);
+                        var combined = (title + ' ' + company).toLowerCase();
+                        if (config.excludeKeywords.some(function(kw) { return combined.indexOf(kw.toLowerCase()) >= 0; })) {
+                            continue;
+                        }
+                    }
 
                     // 5. 提取城市
                     var city = extractCity(card);
