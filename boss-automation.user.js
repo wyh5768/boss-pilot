@@ -6,11 +6,7 @@
 // @author       findWorkHelper
 // @match        https://www.zhipin.com/*
 // @match        https://zhipin.com/*
-// @grant        GM_setValue
-// @grant        GM_getValue
-// @grant        GM_deleteValue
-// @grant        GM_log
-// @grant        GM_addStyle
+// @grant        none
 // @run-at       document-end
 // @license      MIT
 // ==/UserScript==
@@ -130,30 +126,29 @@
             panelMinimized: false,       // 面板是否最小化
         };
 
-        // ---- 辅助函数：GM 存储安全封装 ----
+        // ---- 辅助函数：localStorage 安全封装 ----
         function gmGet(key, fallback) {
             try {
-                const raw = GM_getValue(key);
-                if (raw === undefined || raw === null) return fallback;
-                return raw;
+                const raw = localStorage.getItem('boss_auto_' + key);
+                if (raw === null || raw === undefined) return fallback;
+                return JSON.parse(raw);
             } catch (e) {
-                Logger.log(`GM_getValue 失败 (${key}): ${e.message}`, 'warn');
                 return memoryStore[key] !== undefined ? memoryStore[key] : fallback;
             }
         }
 
         function gmSet(key, value) {
             try {
-                GM_setValue(key, value);
+                localStorage.setItem('boss_auto_' + key, JSON.stringify(value));
             } catch (e) {
-                Logger.log(`GM_setValue 失败 (${key}): ${e.message}，回退到内存存储`, 'warn');
+                // localStorage 不可用（无痕模式等），回退内存
                 memoryStore[key] = value;
             }
         }
 
         function gmDelete(key) {
             try {
-                GM_deleteValue(key);
+                localStorage.removeItem('boss_auto_' + key);
             } catch (e) {
                 delete memoryStore[key];
             }
@@ -165,7 +160,7 @@
             if (!raw) return { ...DEFAULT_CONFIG };
             try {
                 // 深度合并：确保新增的配置项有默认值
-                const saved = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                const saved = raw;
                 const merged = { ...DEFAULT_CONFIG };
                 for (const key of Object.keys(DEFAULT_CONFIG)) {
                     if (saved.hasOwnProperty(key)) {
@@ -187,7 +182,7 @@
         }
 
         function save(config) {
-            gmSet(STORAGE_KEY_CONFIG, JSON.stringify(config));
+            gmSet(STORAGE_KEY_CONFIG, config);
         }
 
         function reset() {
@@ -224,7 +219,7 @@
                 if (data.ids.length > 500) {
                     data.ids = data.ids.slice(-500);
                 }
-                gmSet(STORAGE_KEY_PROCESSED, JSON.stringify(data));
+                gmSet(STORAGE_KEY_PROCESSED, data);
             }
         }
 
@@ -260,7 +255,7 @@
             if (stats.hasOwnProperty(field)) {
                 stats[field]++;
             }
-            gmSet(STORAGE_KEY_STATS, JSON.stringify(stats));
+            gmSet(STORAGE_KEY_STATS, stats);
             return stats;
         }
 
