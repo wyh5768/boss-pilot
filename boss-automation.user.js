@@ -2253,14 +2253,22 @@
                                 preventDefault: function() {},
                                 stopPropagation: function() {},
                             };
-                            try { props.onClick(fakeEvent); reactClicked = true; } catch(e) {}
+                            Logger.log('✔ 找到React onClick，直接调用 (depth=' + depth + ')', 'success');
+                            try { props.onClick(fakeEvent); reactClicked = true; } catch(e) {
+                                Logger.log('React onClick调用异常: ' + e.message, 'error');
+                            }
                             break;
                         }
                         node = node.return; // 向上找父Fiber
                         depth++;
                     }
+                    if (!reactClicked) Logger.log('未找到React onClick处理器 (遍历了' + depth + '层)', 'warn');
+                } else {
+                    Logger.log('未找到React fiber (__reactFiber$)', 'warn');
                 }
-            } catch(e) {}
+            } catch(e) {
+                Logger.log('React fiber查找失败: ' + e.message, 'error');
+            }
 
             // === 策略2：找卡片内所有可点击元素，原生click ===
             try {
