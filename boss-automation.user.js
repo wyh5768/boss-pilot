@@ -2227,57 +2227,78 @@
 
             Logger.log('点击卡片: ' + job.title);
 
-            // 关键：用 elementFromPoint 找到真实鼠标点击会命中的元素
-            // 模拟人类操作最准确的方式
+            // === 策略1：直接调用React内部处理器（绕过合成事件系统） ===
+            var reactClicked = false;
+            try {
+                // 查找React Fiber节点（React 16+在生产环境用__reactFiber$前缀）
+                var fiberKey = Object.keys(card).find(function(k) {
+                    return k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$');
+                });
+                if (fiberKey) {
+                    var fiber = card[fiberKey];
+                    // 遍历Fiber树找onClick（向上到祖先也不放过，事件委托可能在父级）
+                    var node = fiber;
+                    var depth = 0;
+                    while (node && depth < 20) {
+                        var props = node.memoizedProps || node.pendingProps || {};
+                        if (typeof props.onClick === 'function') {
+                            // 构造一个最小化的合成事件对象
+                            var r = card.getBoundingClientRect();
+                            var fakeEvent = {
+                                nativeEvent: new MouseEvent('click', { bubbles: true }),
+                                target: card,
+                                currentTarget: card,
+                                clientX: r.left + r.width / 2,
+                                clientY: r.top + r.height / 2,
+                                preventDefault: function() {},
+                                stopPropagation: function() {},
+                            };
+                            try { props.onClick(fakeEvent); reactClicked = true; } catch(e) {}
+                            break;
+                        }
+                        node = node.return; // 向上找父Fiber
+                        depth++;
+                    }
+                }
+            } catch(e) {}
+
+            // === 策略2：找卡片内所有可点击元素，原生click ===
+            try {
+                var links = card.querySelectorAll('a');
+                for (var li = 0; li < links.length; li++) {
+                    try { links[li].click(); } catch(e) {}
+                }
+            } catch(e) {}
+
+            // === 策略3：elementFromPoint + 事件序列 ===
             var r = card.getBoundingClientRect();
             var midX = r.left + r.width / 2;
             var midY = r.top + r.height / 2;
-
-            // 确保卡片在可视区域内（滚动主容器）
             card.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+            var realTarget = document.elementFromPoint(midX, midY) || card;
 
-            // 获取坐标处实际可见的最上层元素（模拟真实点击命中测试）
-            var realTarget = document.elementFromPoint(midX, midY);
-            if (realTarget && card.contains(realTarget)) {
-                // 如果命中的是文字节点内的元素，尝试找其可点击父级
-                var target = realTarget;
-                while (target && target !== card && target.tagName !== 'A') {
-                    target = target.parentElement;
-                }
-                if (target && target.tagName === 'A' && card.contains(target)) {
-                    realTarget = target;
-                }
-            } else {
-                // elementFromPoint 失败（元素不在视口内），回退到卡片本身
-                realTarget = card;
-            }
-
-            // 高亮目标元素 2 秒
+            // 高亮
             realTarget.style.outline = '3px solid #e6a23c';
             realTarget.style.outlineOffset = '2px';
             var _target = realTarget;
             setTimeout(function() { _target.style.outline = ''; _target.style.outlineOffset = ''; }, 2000);
 
-            // 派发完整事件序列到真实目标元素
             try {
-                ['pointerover', 'mouseover', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(type) {
+                ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(type) {
                     var opts = {
                         bubbles: true, cancelable: true, view: window,
                         clientX: midX, clientY: midY, button: 0,
                     };
                     if (type.startsWith('pointer')) {
-                        opts.pointerId = 1;
-                        opts.pointerType = 'mouse';
-                        opts.isPrimary = true;
+                        opts.pointerId = 1; opts.pointerType = 'mouse'; opts.isPrimary = true;
+                        realTarget.dispatchEvent(new PointerEvent(type, opts));
+                    } else {
+                        realTarget.dispatchEvent(new MouseEvent(type, opts));
                     }
-                    realTarget.dispatchEvent(type.startsWith('pointer')
-                        ? new PointerEvent(type, opts)
-                        : new MouseEvent(type, opts));
                 });
             } catch(e) {}
 
-            // 兜底
-            try { realTarget.click(); } catch(e) {}
+            // 兜底：card.click()
             try { card.click(); } catch(e) {}
 
             // 步骤2: 等待右侧面板渲染，然后找"立即沟通"按钮
