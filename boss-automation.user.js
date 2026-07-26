@@ -2221,31 +2221,60 @@
             // === 诊断：输出版本号（仅首次）===
             if (!executeClick._didDiag) {
                 executeClick._didDiag = true;
-                var diagCard = document.querySelector('.job-card-wrap');
-                if (diagCard) {
-                    // 输出卡片HTML结构用于分析
-                    var html = diagCard.outerHTML.substring(0, 500);
-                    Logger.log('卡片HTML: ' + html);
-                    // 列出所有a标签href
-                    var diagLinks = diagCard.querySelectorAll('a');
-                    var hrefs = [];
-                    for (var dl = 0; dl < Math.min(diagLinks.length, 5); dl++) {
-                        hrefs.push(diagLinks[dl].getAttribute('href') || '(无href)');
+                var dc = document.querySelector('.job-card-wrap');
+                if (dc) {
+                    // 1. 卡片完整HTML（前800字）
+                    var h = dc.outerHTML.substring(0, 800);
+                    Logger.log('【1.卡片HTML】' + h);
+
+                    // 2. 所有a标签及其href
+                    var as = dc.querySelectorAll('a');
+                    var ahrefs = [];
+                    for (var ai = 0; ai < as.length; ai++) {
+                        ahrefs.push('<a href="' + (as[ai].getAttribute('href') || '#') + '" class="' + (as[ai].className || '') + '">' + (as[ai].textContent||'').substring(0,20) + '</a>');
                     }
-                    Logger.log('卡片内a标签: ' + hrefs.join(' | '));
-                    // 列出React/Vue keys
-                    var allKeys = Object.keys(diagCard).filter(function(k) {
-                        return k.startsWith('__') && !k.startsWith('__proto__');
-                    });
-                    Logger.log('卡片特殊属性: ' + (allKeys.length > 0 ? allKeys.join(', ') : '(无)'));
-                    // elementFromPoint 测试
-                    var rr = diagCard.getBoundingClientRect();
+                    Logger.log('【2.卡片内a标签(' + as.length + '个)】' + ahrefs.join(' | '));
+
+                    // 3. elementFromPoint结果
+                    var rr = dc.getBoundingClientRect();
                     var ep = document.elementFromPoint(rr.left + rr.width/2, rr.top + rr.height/2);
                     if (ep) {
-                        Logger.log('elementFromPoint命中: <' + ep.tagName.toLowerCase()
-                            + (ep.className ? ' class="' + ep.className.toString().substring(0, 40) + '"' : '')
-                            + '> text="' + (ep.textContent || '').substring(0, 30) + '"');
+                        var ptag = ep.tagName;
+                        var pclass = ep.className ? ep.className.toString().substring(0,50) : '';
+                        var ptext = (ep.textContent||'').substring(0,40);
+                        // 向上找最近的a标签
+                        var pa = ep.closest('a');
+                        var pahref = pa ? pa.getAttribute('href') : '无';
+                        Logger.log('【3.elementFromPoint】tag=' + ptag + ' class="' + pclass + '" text="' + ptext + '" 最近a标签href=' + pahref);
                     }
+
+                    // 4. 当前URL
+                    Logger.log('【4.当前URL】' + window.location.href);
+                } else {
+                    Logger.log('【诊断失败】找不到.job-card-wrap', 'error');
+                }
+
+                // 5. "立即沟通"按钮的父容器结构
+                var contactBtn = document.querySelector('a,button,span,div');
+                // 精确找
+                var all = document.querySelectorAll('a,button,span,div');
+                var cb = null;
+                for (var ci = 0; ci < all.length; ci++) {
+                    if ((all[ci].textContent||'').trim() === '立即沟通') { cb = all[ci]; break; }
+                }
+                if (cb) {
+                    var parents = [];
+                    var p = cb;
+                    for (var pi = 0; pi < 4 && p; pi++) {
+                        parents.push('<' + p.tagName.toLowerCase()
+                            + (p.className ? ' class="' + p.className.toString().substring(0,40) + '"' : '')
+                            + (p.id ? ' id="' + p.id + '"' : '')
+                            + '>');
+                        p = p.parentElement;
+                    }
+                    Logger.log('【5.立即沟通按钮父链】' + parents.join(' → '));
+                } else {
+                    Logger.log('【5.立即沟通按钮】未找到', 'warn');
                 }
             }
 
