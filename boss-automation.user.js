@@ -2239,7 +2239,6 @@
         if (initialized) return;
         initialized = true;
 
-        // 安全检查：只在职位搜索页初始化，避免在其他页面干扰
         const url = window.location.href;
         const isJobPage = url.includes('/web/geek/job') || url.includes('/geek/job');
         if (!isJobPage) {
@@ -2254,53 +2253,46 @@
             const config = ConfigStore.load();
             console.log('[BOSS助手] 配置已加载:', config.keywords.length, '个关键词');
 
-            // 初始化 UI 面板
-            UIPanel.init();
-            console.log('[BOSS助手] 配置面板已就绪');
-
-            // ==== DOM结构诊断（自动运行，结果输出到面板日志） ====
+            // 先跑 DOM 诊断（在创建面板之前）
             setTimeout(() => {
-                Logger.log('--- DOM诊断开始 ---');
-                Logger.log('URL: ' + url);
+                var report = [];
+                report.push('--- DOM诊断 ---');
+                report.push('URL: ' + url);
+                if (url.indexOf('read://') === 0) report.push('⚠ 阅读模式!');
 
-                // 检查阅读模式
-                if (url.startsWith('read://')) {
-                    Logger.log('⚠ 检测到阅读模式！请点击地址栏右侧书本图标退出', 'error');
-                }
+                var iframes = document.querySelectorAll('iframe');
+                report.push('iframe: ' + iframes.length);
 
-                // 检查 iframe
-                const iframes = document.querySelectorAll('iframe');
-                Logger.log('iframe 数量: ' + iframes.length);
-                iframes.forEach((f, i) => {
-                    Logger.log(`  iframe[${i}] src: ${f.src.substring(0,80)}`);
+                var foundSels = [];
+                var sels = ['[data-lid]','[class*="job-card"]','.job-card-wrapper','.job-primary','li[class*="job"]','[class*="card"]','[class*="result"]','[class*="list-item"]'];
+                sels.forEach(function(s) {
+                    var n = document.querySelectorAll(s).length;
+                    if (n > 0) foundSels.push(s + ': ' + n);
                 });
+                report.push(foundSels.length > 0 ? foundSels.join(', ') : '无匹配选择器!');
 
-                // 尝试所有职位卡片选择器
-                const sels = ['[data-lid]','[class*="job-card"]','.job-card-wrapper',
-                    '.job-primary','li[class*="job"]','.card-wrapper','[class*="card"]',
-                    '.search-result-item','[class*="result"]','[class*="list-item"]'];
-                sels.forEach(s => {
-                    const n = document.querySelectorAll(s).length;
-                    if (n > 0) Logger.log(`  "${s}": ${n} 个`);
-                });
-
-                // 查找沟通按钮
-                let btnCount = 0;
-                document.querySelectorAll('a, button, [role="button"], span').forEach(el => {
-                    const t = el.textContent.trim();
-                    if (t === '立即沟通' || t === '沟通' || t === '继续沟通' || t.includes('沟通')) {
-                        btnCount++;
-                        if (btnCount <= 3) Logger.log(`  沟通按钮: "${t.substring(0,20)}"`);
+                var btns = 0;
+                var btnTexts = [];
+                document.querySelectorAll('a, button, span').forEach(function(el) {
+                    var t = el.textContent.trim();
+                    if (t === '立即沟通' || t === '沟通' || t.indexOf('沟通') >= 0) {
+                        btns++;
+                        if (btnTexts.length < 5) btnTexts.push(t);
                     }
                 });
-                Logger.log('沟通按钮总数: ' + btnCount);
+                report.push('沟通按钮: ' + btns + (btnTexts.length > 0 ? ' (' + btnTexts.join(', ') + ')' : ''));
 
-                // 页面主体文本预览
-                const bodyText = document.body ? document.body.innerText.substring(0, 150) : '无body';
-                Logger.log('页面文本预览: ' + bodyText.replace(/\n/g, ' '));
+                var bodyText = document.body ? document.body.innerText.substring(0, 120) : '';
+                report.push('页面文本: ' + bodyText.replace(/\n/g, ' '));
 
-                Logger.log('--- DOM诊断结束 ---');
-            }, 1000);
+                report.push('--- 诊断结束 ---');
+
+                // 输出到日志面板
+                report.forEach(function(r) { Logger.log(r); });
+            }, 1200);
+
+            // 初始化 UI 面板
+            UIPanel.init();
 
             // 执行初步扫描以发现选择器（仅发现，不自动执行）
             JobScanner.discoverCardSelector();
