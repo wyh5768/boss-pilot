@@ -2315,40 +2315,43 @@
                     contactBtn.style.outlineOffset = '2px';
                     queue.shift();
 
-                    // 关闭弹出的聊天对话框，然后继续下一个
+                    // 关闭弹出的"完善简历"对话框
                     setTimeout(function() {
-                        // 找聊天窗口的关闭按钮（通常是个 × 或者 .close-btn）
-                        var closeBtn = document.querySelector('.dialog-chat .dialog-close')
-                                    || document.querySelector('.chat-dialog .close')
-                                    || document.querySelector('[class*="chat"] [class*="close"]')
-                                    || document.querySelector('.dialog-container .dialog-close')
-                                    || document.querySelector('.boss-dialog .dialog-close')
-                                    || document.querySelector('.van-dialog__close');
-                        // 更通用的方式：找聊天弹窗内的关闭图标
-                        if (!closeBtn) {
-                            var dialogs = document.querySelectorAll('[class*="dialog"], [class*="chat"], [class*="modal"], [class*="drawer"]');
+                        var closeBtn = null;
+
+                        // 优先找"留在此页"按钮（BOSS完善简历弹窗）
+                        var stayBtn = document.querySelector('.boss-dialog .btn-stay')
+                                   || document.querySelector('[class*="dialog"] .btn-stay');
+                        if (!stayBtn) {
+                            // 遍历所有可见弹窗找"留在此页"文字
+                            var dialogs = document.querySelectorAll('[class*="dialog"], [class*="modal"], [class*="popup"], [class*="drawer"]');
                             for (var di = 0; di < dialogs.length; di++) {
                                 var d = dialogs[di];
                                 if (d.offsetWidth > 0 && d.offsetHeight > 0) {
-                                    // 找里面的关闭按钮
-                                    var cb2 = d.querySelector('[class*="close"], .van-icon-cross, [class*="cancel"]');
-                                    if (cb2) { closeBtn = cb2; break; }
-                                    // 找右上角的 svg 或小按钮
-                                    var all = d.querySelectorAll('svg, i, span, button');
-                                    for (var ai = 0; ai < all.length; ai++) {
-                                        var ael = all[ai];
-                                        var at = (ael.textContent||'').trim();
-                                        if (at === '×' || at === '✕' || at === '关闭') {
-                                            closeBtn = ael; break;
+                                    var btns = d.querySelectorAll('a, button, span, div');
+                                    for (var bi = 0; bi < btns.length; bi++) {
+                                        var bt = (btns[bi].textContent||'').trim();
+                                        if (bt === '留在此页' || bt === '我知道了' || bt === '确定' || bt === '知道了') {
+                                            stayBtn = btns[bi]; break;
                                         }
                                     }
-                                    if (closeBtn) break;
+                                    if (stayBtn) break;
                                 }
                             }
                         }
+                        closeBtn = stayBtn;
+
+                        // 通用关闭按钮
+                        if (!closeBtn) {
+                            closeBtn = document.querySelector('.dialog-chat .dialog-close')
+                                    || document.querySelector('[class*="chat"] [class*="close"]')
+                                    || document.querySelector('.boss-dialog .dialog-close')
+                                    || document.querySelector('.van-dialog__close');
+                        }
+
                         if (closeBtn) {
                             closeBtn.click();
-                            Logger.log('已关闭聊天窗口');
+                            Logger.log('已关闭弹窗');
                         }
                         timerId = setTimeout(processNext, 1500 + Math.random() * 1000);
                     }, 1500);
@@ -2426,13 +2429,17 @@
 
                     const text = popup.textContent || '';
 
-                    // 检查是否包含应保留的关键词（沟通窗口）
-                    const shouldPreserve = PRESERVE_KEYWORDS.some(k => text.includes(k));
-                    if (shouldPreserve) continue;
-
-                    // 检查是否包含应关闭的关键词
+                    // 优先检查应关闭的关键词（如"完善简历"弹窗）→ 直接关
                     const shouldClose = AUTO_CLOSE_KEYWORDS.some(k => text.includes(k));
-                    if (!shouldClose) continue;
+                    if (shouldClose) {
+                        // 找到关闭按钮直接处理
+                    } else {
+                        // 不是自动关闭的弹窗，检查是否应保留（聊天窗口）
+                        const shouldPreserve = PRESERVE_KEYWORDS.some(k => text.includes(k));
+                        if (shouldPreserve) continue;
+                        // 既不是要关的也不是要留的，跳过
+                        continue;
+                    }
 
                     // 查找关闭/确认按钮
                     const closeBtn = findCloseButton(popup);
@@ -2448,7 +2455,7 @@
 
         function findCloseButton(popup) {
             // 查找确定/知道了/关闭按钮
-            const closeTexts = ['确定', '知道了', '我知道了', '关闭', '×', '确认', '好的', '知道了'];
+            const closeTexts = ['确定', '知道了', '我知道了', '关闭', '×', '确认', '好的', '留在此页'];
             const allBtns = popup.querySelectorAll('a, button, span[class*="btn"], div[class*="btn"]');
             for (const btn of allBtns) {
                 const t = btn.textContent.trim();
