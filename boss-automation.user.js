@@ -1703,6 +1703,200 @@
         };
     })();
 
+    // ============================================================
+    //  组件 F: AntiDetection（反检测层）
+    //  模拟人类操作的鼠标事件序列、真随机延迟、自动滚动、页面可见性检测
+    // ============================================================
+
+    const AntiDetection = (() => {
+        let scrollTimer = null;
+        let visibilityPaused = false;
+
+        // ---- 使用 Web Crypto API 生成随机延迟 ----
+        function randomDelay(minMs, maxMs) {
+            const range = maxMs - minMs + 1;
+            const array = new Uint32Array(1);
+            // 如果 crypto.getRandomValues 不可用，回退到 Math.random
+            try {
+                crypto.getRandomValues(array);
+            } catch (e) {
+                array[0] = Math.floor(Math.random() * 4294967295);
+            }
+            return minMs + (array[0] % range);
+        }
+
+        /**
+         * 获取当前配置的随机延迟（秒→毫秒）
+         * @returns {number} 随机延迟毫秒数
+         */
+        function getRandomDelayFromConfig() {
+            const config = ConfigStore.load();
+            const minMs = config.minDelaySec * 1000;
+            const maxMs = config.maxDelaySec * 1000;
+            return randomDelay(minMs, maxMs);
+        }
+
+        // ---- 模拟人类点击（完整事件序列） ----
+        function simulateHumanClick(element) {
+            if (!element) return false;
+
+            const rect = element.getBoundingClientRect();
+            // 在元素中心附近随机偏移（模拟手指/鼠标定位偏差）
+            const centerX = rect.left + rect.width / 2 + (Math.random() - 0.5) * 10;
+            const centerY = rect.top + rect.height / 2 + (Math.random() - 0.5) * 6;
+
+            const events = [
+                { type: 'pointerover', x: centerX, y: centerY },
+                { type: 'pointerenter', x: centerX, y: centerY },
+                { type: 'mouseover', x: centerX, y: centerY },
+                { type: 'mouseenter', x: centerX, y: centerY },
+                { type: 'pointermove', x: centerX, y: centerY },
+                { type: 'mousemove', x: centerX, y: centerY },
+                { type: 'pointerdown', x: centerX, y: centerY, button: 0 },
+                { type: 'mousedown', x: centerX, y: centerY, button: 0 },
+                { type: 'pointerup', x: centerX, y: centerY, button: 0 },
+                { type: 'mouseup', x: centerX, y: centerY, button: 0 },
+                { type: 'click', x: centerX, y: centerY, button: 0 },
+            ];
+
+            // 依次分派每个事件，间隔 10-40ms
+            let delay = 0;
+            const maxDelay = events.length * 40 + 100;
+
+            for (const evt of events) {
+                delay += Math.random() * 30 + 10; // 每个事件间隔 10-40ms
+                ((e) => {
+                    setTimeout(() => {
+                        let event;
+                        const options = {
+                            view: window,
+                            bubbles: true,
+                            cancelable: true,
+                            clientX: e.x,
+                            clientY: e.y,
+                            screenX: e.x + (window.screenX || 0),
+                            screenY: e.y + (window.screenY || 0),
+                            button: e.button || 0,
+                            buttons: e.button === 0 ? 1 : 0,
+                            pointerId: 1,
+                            pointerType: 'mouse',
+                            isPrimary: true,
+                            width: 1,
+                            height: 1,
+                            pressure: 0.5,
+                        };
+
+                        try {
+                            if (e.type.startsWith('pointer')) {
+                                event = new PointerEvent(e.type, options);
+                            } else {
+                                event = new MouseEvent(e.type, options);
+                            }
+                            element.dispatchEvent(event);
+                        } catch (err) {
+                            // 分派失败，尝试直接 click
+                            if (e.type === 'click') {
+                                try { element.click(); } catch (e2) { /* 忽略 */ }
+                            }
+                        }
+                    }, delay);
+                })(evt);
+            }
+
+            Logger.log(`模拟点击已分派到: ${element.textContent.trim().substring(0, 20)}`);
+
+            // 在 click 事件发出后再直接调用 .click() 作为备用
+            setTimeout(() => {
+                try {
+                    element.click();
+                } catch (e) {
+                    Logger.log(`原生 click() 失败: ${e.message}`, 'warn');
+                }
+            }, delay + 50);
+
+            return true;
+        }
+
+        // ---- 模拟滚动 ----
+        function simulateScroll() {
+            const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+            if (maxScroll <= 0) return;
+
+            // 随机滚动到页面某处
+            const target = Math.floor(Math.random() * maxScroll);
+            window.scrollTo({
+                top: target,
+                behavior: 'smooth',
+            });
+        }
+
+        function startScrollTimer() {
+            if (scrollTimer) return;
+            const config = ConfigStore.load();
+            if (!config.simulateScroll) return;
+
+            function scheduleNext() {
+                if (!ConfigStore.load().simulateScroll || !ConfigStore.load().enabled) {
+                    stopScrollTimer();
+                    return;
+                }
+                if (visibilityPaused) {
+                    // 页面隐藏时跳过本次滚动
+                    scrollTimer = setTimeout(scheduleNext, 10000);
+                    return;
+                }
+                scrollTimer = setTimeout(() => {
+                    simulateScroll();
+                    scheduleNext();
+                }, 30000 + Math.random() * 60000); // 30-90 秒随机
+            }
+
+            scheduleNext();
+        }
+
+        function stopScrollTimer() {
+            if (scrollTimer) {
+                clearTimeout(scrollTimer);
+                scrollTimer = null;
+            }
+        }
+
+        // ---- 页面可见性监听 ----
+        function onVisibilityChange() {
+            if (document.hidden) {
+                visibilityPaused = true;
+                Logger.log('页面已隐藏，暂停操作');
+            } else {
+                visibilityPaused = false;
+                Logger.log('页面已恢复可见');
+            }
+        }
+
+        function isVisible() {
+            return !document.hidden && !visibilityPaused;
+        }
+
+        function initVisibilityListener() {
+            document.addEventListener('visibilitychange', onVisibilityChange);
+        }
+
+        function destroyVisibilityListener() {
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+        }
+
+        return {
+            randomDelay,
+            getRandomDelayFromConfig,
+            simulateHumanClick,
+            simulateScroll,
+            startScrollTimer,
+            stopScrollTimer,
+            initVisibilityListener,
+            destroyVisibilityListener,
+            isVisible,
+        };
+    })();
+
     // 启动标志，防止重复初始化
     let initialized = false;
 
@@ -1726,8 +1920,11 @@
         // 执行初步扫描以发现选择器
         JobScanner.discoverCardSelector();
 
+        // 初始化反检测层
+        AntiDetection.initVisibilityListener();
+        AntiDetection.startScrollTimer();
+
         // 后续组件将在此处初始化
-        // AntiDetection.init();
         // Scheduler.init();
         // initObserver();
     }
