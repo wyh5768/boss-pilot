@@ -1496,66 +1496,25 @@
             return '';
         }
 
-        // ---- 查找沟通按钮（全局搜索+位置匹配） ----
+        // ---- 查找沟通按钮（会话前检查：确认页面存在"立即沟通"元素） ----
         function findContactButton(cardEl) {
-            // 策略1: 向上找到最外层容器（li 或 job-card 的祖先），在其中搜索
-            const li = cardEl.closest('li') || cardEl;
-            const searchRoots = [cardEl, cardEl.parentElement, li, li.parentElement].filter(Boolean);
-
-            const ALL_CLICKABLE = 'a, button, [role="button"], span, div[class*="btn"], div[class*="op"], div[onclick], div[class*="chat"], div[class*="contact"]';
-
-            for (const root of searchRoots) {
-                const els = root.querySelectorAll(ALL_CLICKABLE);
-                // 精确匹配：优先找完全等于"立即沟通"的元素
-                for (const el of els) {
-                    const text = (el.textContent || '').trim();
-                    if (text === '立即沟通' || text === '沟通' || text === '继续沟通' || text === '立即联系') {
-                        return el;
-                    }
-                }
-                // 包含匹配：包含"沟通"但不包含干扰词
-                for (const el of els) {
-                    const text = (el.textContent || '').trim();
-                    if (!text) continue;
-                    if (text.includes('沟通') && !SKIP_BTN_TEXTS.some(t => text.includes(t))
-                        && !text.includes('收藏') && !text.includes('分享') && !text.includes('举报')) {
-                        return el;
-                    }
+            // "立即沟通"在右侧详情面板中，点击左侧卡片后会出现
+            // 此处仅做存在性检查，实际点击由 Scheduler.executeClick 处理
+            var allEls = document.querySelectorAll('a, button, span, div');
+            for (var i = 0; i < allEls.length; i++) {
+                var el = allEls[i];
+                var text = (el.textContent || '').trim();
+                if (text === '立即沟通' || text === '沟通' || text === '继续沟通') {
+                    var rect = el.getBoundingClientRect();
+                    if (rect.width > 0 && rect.height > 0) return el;
                 }
             }
-
-            // 策略2: 全局搜索所有"沟通"元素，按位置匹配最近的卡片
-            const cardRect = cardEl.getBoundingClientRect();
-            let bestEl = null;
-            let bestDist = Infinity;
-
-            // 收集所有含"沟通"的可见元素
-            const candidates = [];
-            const allElements = document.querySelectorAll('a, button, span, div');
-            for (const el of allElements) {
-                const text = (el.textContent || '').trim();
-                // 精确匹配优先
-                const isExact = (text === '立即沟通' || text === '沟通' || text === '继续沟通');
-                if (!isExact && !text.includes('沟通')) continue;
-                if (SKIP_BTN_TEXTS.some(t => text.includes(t))) continue;
-                // 排除干扰词
-                if (text.includes('收藏') || text.includes('分享') || text.includes('举报')) continue;
-                const rect = el.getBoundingClientRect();
-                if (rect.width === 0 || rect.height === 0) continue;
-                const cardMidY = cardRect.top + cardRect.height / 2;
-                const elMidY = rect.top + rect.height / 2;
-                const dist = Math.abs(elMidY - cardMidY);
-                if (dist < cardRect.height * 3) {
-                    // 精确匹配权重更高（分数更低）
-                    const score = dist + (isExact ? 0 : 500);
-                    candidates.push({ el, score, dist, text, isExact });
-                }
+            // 如果找不到可见的，也接受不可见的（可能在详情面板中尚未渲染）
+            for (var j = 0; j < allEls.length; j++) {
+                var el2 = allEls[j];
+                var text2 = (el2.textContent || '').trim();
+                if (text2 === '立即沟通' || text2 === '沟通') return el2;
             }
-
-            // 按分数排序（分数越低越好）
-            candidates.sort(function(a, b) { return a.score - b.score; });
-            if (candidates.length > 0) return candidates[0].el;
-
             return null;
         }
 
@@ -2222,20 +2181,8 @@
                     continue;
                 }
 
-                // 检查按钮是否还在 DOM 中
-                if (!candidate.button || !document.contains(candidate.button)) {
-                    queue.shift();
-                    continue;
-                }
-
-                // 检查按钮状态是否仍可点击
-                if (!JobScanner.isButtonClickable(candidate.button)) {
-                    const btnText = candidate.button.textContent.trim();
-                    if (btnText.includes('已沟通')) {
-                        ConfigStore.addProcessedId(candidate.jobId);
-                        ConfigStore.incrementSkipped();
-                        UIPanel.updateStats(ConfigStore.getStats());
-                    }
+                // 检查卡片是否还在 DOM 中
+                if (!document.contains(candidate.cardElement)) {
                     queue.shift();
                     continue;
                 }
@@ -2260,21 +2207,9 @@
                 if (!running) return;
 
                 try {
-                    // 最后一次检查按钮状态
-                    if (!document.contains(job.button)) {
-                        Logger.log(`按钮已脱离DOM，跳过: ${job.title}`, 'warn');
-                        queue.shift();
-                        timerId = setTimeout(processNext, 1000);
-                        return;
-                    }
-
-                    if (!JobScanner.isButtonClickable(job.button)) {
-                        const btnText = job.button.textContent.trim();
-                        Logger.log(`按钮状态已变化 (${btnText})，跳过: ${job.title}`, 'warn');
-                        if (btnText.includes('已沟通')) {
-                            ConfigStore.addProcessedId(job.jobId);
-                            ConfigStore.incrementSkipped();
-                        }
+                    // 检查卡片是否还在 DOM 中
+                    if (!document.contains(job.cardElement)) {
+                        Logger.log('卡片已脱离DOM，跳过: ' + job.title, 'warn');
                         queue.shift();
                         timerId = setTimeout(processNext, 1000);
                         return;
@@ -2303,41 +2238,77 @@
             }, delay);
         }
 
-        // ---- 执行点击 ----
-        function executeClick(job) {
+        // ---- 执行点击（两步：先点卡片选中 → 再点右侧沟通按钮） ----
+        function executeClick(job, retryCount) {
+            retryCount = retryCount || 0;
             const config = ConfigStore.load();
 
             // 调试模式：只标记，不实际点击
             if (config.debugMode) {
-                Logger.log('🔍 [调试] 跳过点击: ' + job.title + ' - ' + (job.company || '?') + ' (' + (job.salary || '?') + ')', 'warn');
+                Logger.log('🔍 [调试] 跳过: ' + job.title + ' - ' + (job.company || '?') + ' (' + (job.salary || '?') + ')', 'warn');
                 ConfigStore.addProcessedId(job.jobId);
                 UIPanel.updateStats(ConfigStore.getStats());
                 queue.shift();
-                timerId = setTimeout(processNext, 2000);
+                timerId = setTimeout(processNext, 1500);
                 return;
             }
 
-            const success = AntiDetection.simulateHumanClick(job.button);
-
-            if (success) {
-                Logger.log(`已点击沟通: ${job.title} - ${job.company} (${job.salary || '薪资未显示'})`, 'success');
-
-                // 标记已处理
-                ConfigStore.addProcessedId(job.jobId);
-                ConfigStore.incrementClicked();
-                UIPanel.updateStats(ConfigStore.getStats());
-
-                // 高亮已点击
-                job.button.style.outline = '2px solid #67c23a';
-                job.button.style.outlineOffset = '2px';
+            // 步骤1: 点击卡片（选中职位，触发右侧面板更新）
+            Logger.log('点击卡片: ' + job.title);
+            try {
+                job.cardElement.click();
+            } catch(e) {
+                Logger.log('点击卡片失败: ' + e.message, 'error');
             }
 
-            // 从队列移除
-            queue.shift();
+            // 步骤2: 等待右侧面板渲染，然后找"立即沟通"按钮
+            var waitTime = 800 + Math.random() * 700; // 0.8-1.5秒等待
+            setTimeout(function() {
+                if (!running) return;
 
-            // 点击后延迟一段时间再处理下一个
-            const postDelay = 2000 + Math.random() * 3000;
-            timerId = setTimeout(processNext, postDelay);
+                // 在全局搜索"立即沟通"按钮（此时右侧面板已更新）
+                var contactBtn = null;
+                var allEls = document.querySelectorAll('a, button, span, div');
+                for (var i = 0; i < allEls.length; i++) {
+                    var el = allEls[i];
+                    var text = (el.textContent || '').trim();
+                    if (text === '立即沟通' || text === '沟通' || text === '继续沟通') {
+                        var rect = el.getBoundingClientRect();
+                        if (rect.width > 0 && rect.height > 0) {
+                            contactBtn = el;
+                            break; // 找到第一个可见的即可
+                        }
+                    }
+                }
+
+                if (contactBtn) {
+                    // 找到了！点击沟通按钮
+                    AntiDetection.simulateHumanClick(contactBtn);
+                    Logger.log('已点击沟通: ' + job.title + ' - ' + (job.company || '?') + ' (' + (job.salary || '薪资未显示') + ')', 'success');
+
+                    ConfigStore.addProcessedId(job.jobId);
+                    ConfigStore.incrementClicked();
+                    UIPanel.updateStats(ConfigStore.getStats());
+
+                    contactBtn.style.outline = '2px solid #67c23a';
+                    contactBtn.style.outlineOffset = '2px';
+                    queue.shift();
+                    timerId = setTimeout(processNext, 2000 + Math.random() * 3000);
+                } else if (retryCount < 1) {
+                    // 没找到，重试一次（可能面板渲染慢）
+                    Logger.log('未找到沟通按钮，1秒后重试...', 'warn');
+                    setTimeout(function() {
+                        executeClick(job, retryCount + 1);
+                    }, 1000);
+                } else {
+                    // 重试也失败
+                    Logger.log('⚠ 找不到沟通按钮，跳过: ' + job.title, 'error');
+                    ConfigStore.incrementErrors();
+                    UIPanel.updateStats(ConfigStore.getStats());
+                    queue.shift();
+                    timerId = setTimeout(processNext, 2000);
+                }
+            }, waitTime);
         }
 
         return {
