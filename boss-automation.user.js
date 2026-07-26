@@ -1470,61 +1470,53 @@
             return '';
         }
 
-        // ---- 查找沟通按钮（扩展搜索：card → parent → sibling → 全局） ----
+        // ---- 查找沟通按钮（全局搜索+位置匹配） ----
         function findContactButton(cardEl) {
-            // 搜索区域列表：按优先级依次尝试
-            const searchZones = [];
+            // 策略1: 向上找到最外层容器（li 或 job-card 的祖先），在其中搜索
+            const li = cardEl.closest('li') || cardEl;
+            const searchRoots = [cardEl, cardEl.parentElement, li, li.parentElement].filter(Boolean);
 
-            // 1) card 内部的 .job-card-footer
-            const footer = cardEl.querySelector('.job-card-footer');
-            if (footer) searchZones.push({ el: footer, label: 'card-footer' });
+            const ALL_CLICKABLE = 'a, button, [role="button"], span, div[class*="btn"], div[class*="op"], div[onclick], div[class*="chat"], div[class*="contact"]';
 
-            // 2) card 本身
-            searchZones.push({ el: cardEl, label: 'card' });
-
-            // 3) card 的父元素（可能 .job-card-wrap 只是内层）
-            const parent = cardEl.parentElement;
-            if (parent && parent !== document.body) {
-                searchZones.push({ el: parent, label: 'parent' });
-            }
-
-            // 4) card 的相邻兄弟元素（footer 可能在 card 外面）
-            let sibling = cardEl.nextElementSibling;
-            if (sibling) {
-                searchZones.push({ el: sibling, label: 'nextSibling' });
-            }
-
-            // 在每个搜索区域中查找可点击元素
-            const CLICKABLE_SEL = 'a, button, [role="button"], span[class*="btn"], div[class*="btn"], div[class*="op"], span[class*="op"], div[onclick]';
-
-            for (const zone of searchZones) {
-                const els = zone.el.querySelectorAll(CLICKABLE_SEL);
-                // 也检查自身
-                const allEls = zone.el.matches ? [zone.el] : [];
-                allEls.push(...els);
-
-                for (const el of allEls) {
+            for (const root of searchRoots) {
+                const els = root.querySelectorAll(ALL_CLICKABLE);
+                for (const el of els) {
                     const text = (el.textContent || '').trim();
                     if (!text) continue;
-
-                    // 精确匹配
                     if (CONTACT_BTN_TEXTS.some(t => text === t)) return el;
                 }
-                for (const el of allEls) {
+                for (const el of els) {
                     const text = (el.textContent || '').trim();
                     if (!text) continue;
-                    // 前缀/包含匹配
-                    if (CONTACT_BTN_TEXTS.some(t => text.startsWith(t))) return el;
-                }
-                for (const el of allEls) {
-                    const text = (el.textContent || '').trim();
-                    if (!text) continue;
-                    // 包含"沟通"
                     if (text.includes('沟通') && !SKIP_BTN_TEXTS.some(t => text.includes(t))) return el;
                 }
             }
 
-            return null;
+            // 策略2: 全局搜索所有"沟通"元素，按位置匹配最近的卡片
+            const cardRect = cardEl.getBoundingClientRect();
+            let bestEl = null;
+            let bestDist = Infinity;
+
+            const allElements = document.querySelectorAll('a, button, span, div');
+            for (const el of allElements) {
+                const text = (el.textContent || '').trim();
+                if (!CONTACT_BTN_TEXTS.some(t => text === t) && !text.includes('沟通')) continue;
+                if (SKIP_BTN_TEXTS.some(t => text.includes(t))) continue;
+                // 只考虑可见元素
+                const rect = el.getBoundingClientRect();
+                if (rect.width === 0 || rect.height === 0) continue;
+                // 计算与卡片中心的距离（仅考虑垂直方向，同一行优先）
+                const cardMidY = cardRect.top + cardRect.height / 2;
+                const elMidY = rect.top + rect.height / 2;
+                const dist = Math.abs(elMidY - cardMidY);
+                // 必须在合理范围内（垂直距离不超过卡片高度*3）
+                if (dist < cardRect.height * 3 && dist < bestDist) {
+                    bestDist = dist;
+                    bestEl = el;
+                }
+            }
+
+            return bestEl;
         }
 
         // ---- 检查按钮是否可点击 ----
@@ -1745,30 +1737,25 @@
                     if (!btn) {
                         diag.noButton++;
                         if (diag.sampleNoButton.length < 5) {
-                            // 收集卡片内+父级的按钮文本
-                            var btnTexts = [];
-                            card.querySelectorAll('a, button, span, div').forEach(function(b) {
-                                var t = b.textContent.trim();
-                                if (t.length > 0 && t.length < 20) btnTexts.push(t);
+                            // 检查 li 祖先中是否有"沟通"
+                            var li = card.closest('li');
+                            var liText = li ? (li.textContent || '').replace(/\s+/g,' ').substring(0, 150) : 'NOLI';
+                            var hasGoutong = /沟通/.test(liText);
+                            // 全局找到最近的沟通元素距离
+                            var cardRect = card.getBoundingClientRect();
+                            var nearestDist = Infinity;
+                            var nearestText = '';
+                            document.querySelectorAll('a, button, span, div').forEach(function(el) {
+                                var t = el.textContent.trim();
+                                if (t === '立即沟通' || t === '沟通') {
+                                    var r = el.getBoundingClientRect();
+                                    if (r.width > 0 && r.height > 0) {
+                                        var d = Math.abs((r.top+r.height/2) - (cardRect.top+cardRect.height/2));
+                                        if (d < nearestDist) { nearestDist = d; nearestText = t; }
+                                    }
+                                }
                             });
-                            // 也检查父级
-                            var p = card.parentElement;
-                            if (p) {
-                                var pTexts = [];
-                                p.querySelectorAll('a, button, span[class*="btn"], div[class*="btn"], div[class*="op"]').forEach(function(b) {
-                                    var t = b.textContent.trim();
-                                    if (t.length > 0 && t.length < 20) pTexts.push(t);
-                                });
-                                if (pTexts.length > 0) btnTexts.push('PARENT:' + pTexts.slice(0,5).join('|'));
-                            }
-                            // 检查 .job-card-footer 是否在card内 + footer内部HTML
-                            var footerEl = card.querySelector('.job-card-footer');
-                            var hasFooter = !!footerEl;
-                            var footerHTML = '';
-                            if (footerEl) {
-                                footerHTML = footerEl.innerHTML.substring(0, 300).replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                            }
-                            diag.sampleNoButton.push(title + ' [footer:' + hasFooter + ' footerHTML:' + footerHTML + ']');
+                            diag.sampleNoButton.push(title + ' [liHas沟通:' + hasGoutong + ' nearestGlobal:"' + nearestText + '" dist:' + Math.round(nearestDist) + 'px]');
                         }
                         continue;
                     }
