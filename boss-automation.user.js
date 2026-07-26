@@ -2065,6 +2065,47 @@
             }
             Logger.log('▶ 调度器已启动', 'success');
 
+            // === 诊断：每次启动时输出（不受调试模式影响）===
+            var dc = document.querySelector('.job-card-wrap');
+            if (dc) {
+                var h = dc.outerHTML.substring(0, 600);
+                Logger.log('【1.卡片HTML】' + h);
+                var as = dc.querySelectorAll('a');
+                var ahrefs = [];
+                for (var ai = 0; ai < as.length; ai++) {
+                    ahrefs.push('<a href="' + (as[ai].getAttribute('href') || '#') + '">' + (as[ai].textContent||'').substring(0,15) + '</a>');
+                }
+                Logger.log('【2.a标签(' + as.length + '个)】' + ahrefs.join(' | '));
+                var rr = dc.getBoundingClientRect();
+                var ep = document.elementFromPoint(rr.left + rr.width/2, rr.top + rr.height/2);
+                if (ep) {
+                    var pa = ep.closest('a');
+                    Logger.log('【3.elementFromPoint】<' + ep.tagName.toLowerCase()
+                        + (ep.className?' class="'+ep.className.toString().substring(0,40)+'"':'')
+                        + '> text="'+(ep.textContent||'').substring(0,30)+'" aHref='+(pa?pa.getAttribute('href'):'无'));
+                }
+                Logger.log('【4.URL】' + window.location.href);
+            }
+            var all = document.querySelectorAll('a,button,span,div');
+            var cb = null;
+            for (var ci = 0; ci < all.length; ci++) {
+                if ((all[ci].textContent||'').trim() === '立即沟通') { cb = all[ci]; break; }
+            }
+            if (cb) {
+                var parents = [];
+                var p = cb;
+                for (var pi = 0; pi < 4 && p; pi++) {
+                    parents.push('<' + p.tagName.toLowerCase()
+                        + (p.className ? ' class="' + p.className.toString().substring(0,40) + '"' : '')
+                        + (p.id ? ' id="' + p.id + '"' : '') + '>');
+                    p = p.parentElement;
+                }
+                Logger.log('【5.沟通按钮父链】' + parents.join(' → '));
+            } else {
+                Logger.log('【5.沟通按钮】未找到!', 'error');
+            }
+            // 诊断结束
+
             try { startAutoScan(); } catch(e) { Logger.log('startAutoScan异常: ' + e.message, 'error'); }
             try { PopupHandler.startAutoCheck(); } catch(e) { Logger.log('startAutoCheck异常: ' + e.message, 'error'); }
             try { forceRefresh(); } catch(e) { Logger.log('forceRefresh异常: ' + e.message, 'error'); }
@@ -2216,66 +2257,6 @@
                 Logger.log('卡片已不在DOM中，跳过: ' + job.title, 'warn');
                 ConfigStore.incrementErrors(); UIPanel.updateStats(ConfigStore.getStats());
                 queue.shift(); timerId = setTimeout(processNext, 2000); return;
-            }
-
-            // === 诊断：输出版本号（仅首次）===
-            if (!executeClick._didDiag) {
-                executeClick._didDiag = true;
-                var dc = document.querySelector('.job-card-wrap');
-                if (dc) {
-                    // 1. 卡片完整HTML（前800字）
-                    var h = dc.outerHTML.substring(0, 800);
-                    Logger.log('【1.卡片HTML】' + h);
-
-                    // 2. 所有a标签及其href
-                    var as = dc.querySelectorAll('a');
-                    var ahrefs = [];
-                    for (var ai = 0; ai < as.length; ai++) {
-                        ahrefs.push('<a href="' + (as[ai].getAttribute('href') || '#') + '" class="' + (as[ai].className || '') + '">' + (as[ai].textContent||'').substring(0,20) + '</a>');
-                    }
-                    Logger.log('【2.卡片内a标签(' + as.length + '个)】' + ahrefs.join(' | '));
-
-                    // 3. elementFromPoint结果
-                    var rr = dc.getBoundingClientRect();
-                    var ep = document.elementFromPoint(rr.left + rr.width/2, rr.top + rr.height/2);
-                    if (ep) {
-                        var ptag = ep.tagName;
-                        var pclass = ep.className ? ep.className.toString().substring(0,50) : '';
-                        var ptext = (ep.textContent||'').substring(0,40);
-                        // 向上找最近的a标签
-                        var pa = ep.closest('a');
-                        var pahref = pa ? pa.getAttribute('href') : '无';
-                        Logger.log('【3.elementFromPoint】tag=' + ptag + ' class="' + pclass + '" text="' + ptext + '" 最近a标签href=' + pahref);
-                    }
-
-                    // 4. 当前URL
-                    Logger.log('【4.当前URL】' + window.location.href);
-                } else {
-                    Logger.log('【诊断失败】找不到.job-card-wrap', 'error');
-                }
-
-                // 5. "立即沟通"按钮的父容器结构
-                var contactBtn = document.querySelector('a,button,span,div');
-                // 精确找
-                var all = document.querySelectorAll('a,button,span,div');
-                var cb = null;
-                for (var ci = 0; ci < all.length; ci++) {
-                    if ((all[ci].textContent||'').trim() === '立即沟通') { cb = all[ci]; break; }
-                }
-                if (cb) {
-                    var parents = [];
-                    var p = cb;
-                    for (var pi = 0; pi < 4 && p; pi++) {
-                        parents.push('<' + p.tagName.toLowerCase()
-                            + (p.className ? ' class="' + p.className.toString().substring(0,40) + '"' : '')
-                            + (p.id ? ' id="' + p.id + '"' : '')
-                            + '>');
-                        p = p.parentElement;
-                    }
-                    Logger.log('【5.立即沟通按钮父链】' + parents.join(' → '));
-                } else {
-                    Logger.log('【5.立即沟通按钮】未找到', 'warn');
-                }
             }
 
             // 高亮卡片
