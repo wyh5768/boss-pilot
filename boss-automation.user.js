@@ -2064,10 +2064,11 @@
                 Logger.log('⚠ 调试模式已开启 — 不会实际点击任何按钮！仅模拟扫描流程', 'warn');
             }
             Logger.log('▶ 调度器已启动', 'success');
-            startAutoScan();              // 启动定时扫描（8秒后开始）
-            PopupHandler.startAutoCheck(); // 启动弹窗检查
-            forceRefresh();               // 立即首次扫描填充队列
-            processNext();
+
+            try { startAutoScan(); } catch(e) { Logger.log('startAutoScan异常: ' + e.message, 'error'); }
+            try { PopupHandler.startAutoCheck(); } catch(e) { Logger.log('startAutoCheck异常: ' + e.message, 'error'); }
+            try { forceRefresh(); } catch(e) { Logger.log('forceRefresh异常: ' + e.message, 'error'); }
+            try { processNext(); } catch(e) { Logger.log('processNext异常: ' + e.message, 'error'); }
         }
 
         // ---- 停止 ----
