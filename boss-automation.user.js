@@ -1922,6 +1922,8 @@
             if (running) return;
             running = true;
             Logger.log('▶ 调度器已启动', 'success');
+            startAutoScan();           // 启动定时扫描
+            PopupHandler.startAutoCheck(); // 启动弹窗检查
             refreshQueue();
             processNext();
         }
@@ -1929,10 +1931,9 @@
         // ---- 停止 ----
         function stop() {
             running = false;
-            if (timerId) {
-                clearTimeout(timerId);
-                timerId = null;
-            }
+            if (timerId) { clearTimeout(timerId); timerId = null; }
+            stopAutoScan();
+            PopupHandler.stopAutoCheck();
             Logger.log('⏸ 调度器已停止', 'warn');
         }
 
@@ -2107,63 +2108,38 @@
     })();
 
     // ============================================================
-    //  弹窗自动关闭处理
-    //  监听沟通后可能弹出的对话框并自动关闭
+    //  弹窗处理（简化版：仅在运行时手动触发检查）
     // ============================================================
 
     const PopupHandler = (() => {
-        let popupObserver = null;
 
         // 常见弹窗选择器
         const POPUP_SELECTORS = [
-            // 简历完善弹窗
-            '.dialog-resume',
-            '.resume-dialog',
-            '[class*="resume-dialog"]',
-            // 通用弹窗
-            '.boss-dialog',
-            '.van-dialog',
-            '.modal',
-            '[class*="dialog"]',
-            '[class*="modal"]',
-            // 登录弹窗
-            '.login-modal',
-            '.dialog-login',
-            // 沟通弹窗（这是正常结果，不需要关闭）
-            // '.chat-dialog' — 注意不要关闭沟通窗口！
+            '.dialog-resume', '.resume-dialog', '[class*="resume-dialog"]',
+            '.boss-dialog', '.van-dialog', '.modal',
+            '[class*="dialog"]', '[class*="modal"]',
+            '.login-modal', '.dialog-login',
         ];
 
-        // 应自动关闭的弹窗关键词
         const AUTO_CLOSE_KEYWORDS = [
-            '完善在线简历',
-            '完善简历',
-            '简历不完整',
-            '请先登录',
-            '登录后可',
-            '提示',
-            '知道了',
-            '确定',
-            '我知道了',
+            '完善在线简历', '完善简历', '简历不完整',
+            '请先登录', '登录后可', '提示', '知道了', '确定', '我知道了',
         ];
 
-        // 不应该关闭的（这是沟通成功的窗口）
-        const PRESERVE_KEYWORDS = [
-            '沟通',
-            '发送',
-            '消息',
-            '聊天',
-        ];
+        const PRESERVE_KEYWORDS = ['沟通', '发送', '消息', '聊天'];
 
         function init() {
-            // 使用 MutationObserver 检测弹窗
-            popupObserver = new MutationObserver(() => {
-                checkAndClosePopups();
-            });
+            // 使用定时检查代替 MutationObserver（更安全，不易被检测）
+            // 注意：需要手动调用 startAutoCheck() 来开始定时检查
+        }
 
-            popupObserver.observe(document.body, {
-                childList: true,
-                subtree: true,
-            });
+        let checkInterval = null;
+        function startAutoCheck() {
+            if (checkInterval) return;
+            checkInterval = setInterval(checkAndClosePopups, 3000);
+        }
+        function stopAutoCheck() {
+            if (checkInterval) { clearInterval(checkInterval); checkInterval = null; }
         }
 
         function checkAndClosePopups() {
@@ -2223,130 +2199,94 @@
         }
 
         function destroy() {
-            if (popupObserver) {
-                popupObserver.disconnect();
-                popupObserver = null;
-            }
+            stopAutoCheck();
         }
 
-        return { init, destroy, checkAndClosePopups };
+        return { init, destroy, checkAndClosePopups, startAutoCheck, stopAutoCheck };
     })();
 
     // ============================================================
-    //  DOM 监听器（MutationObserver）
-    //  检测 SPA 页面变化，触发职位重新扫描
+    //  定时扫描（替代 MutationObserver，更安全）
     // ============================================================
 
-    let domObserver = null;
-    let scanDebounceTimer = null;
+    let scanTimer = null;
 
-    function initObserver() {
-        if (domObserver) return;
+    function startAutoScan() {
+        if (scanTimer) return;
+        // 每 8 秒扫描一次新出现的职位
+        function tick() {
+            if (!ConfigStore.load().enabled) { stopAutoScan(); return; }
+            JobScanner.discoverCardSelector();
+            Scheduler.refreshQueue();
+            PopupHandler.checkAndClosePopups();
+            scanTimer = setTimeout(tick, 8000);
+        }
+        tick();
+    }
 
-        domObserver = new MutationObserver(() => {
-            // 防抖：300ms 内的多次变化合并为一次扫描
-            if (scanDebounceTimer) clearTimeout(scanDebounceTimer);
-            scanDebounceTimer = setTimeout(() => {
-                const config = ConfigStore.load();
-                if (!config.enabled) return;
-
-                // 重新发现选择器（页面可能已切换）
-                JobScanner.discoverCardSelector();
-
-                // 刷新调度器队列
-                Scheduler.refreshQueue();
-
-                // 检查弹窗
-                PopupHandler.checkAndClosePopups();
-            }, 300);
-        });
-
-        domObserver.observe(document.body, {
-            childList: true,
-            subtree: true,
-        });
-
-        Logger.log('DOM 监听器已启动');
+    function stopAutoScan() {
+        if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
     }
 
     // ============================================================
-    //  主初始化
+    //  主初始化（安全模式：延迟+手动触发）
     // ============================================================
 
-    // 启动标志，防止重复初始化
+    // 启动标志
     let initialized = false;
 
     function init() {
         if (initialized) return;
         initialized = true;
 
-        // 在页面角落显示加载指示器（帮助确认脚本已注入）
-        const badge = document.createElement('div');
-        badge.id = 'boss-auto-loading-badge';
-        badge.textContent = 'BOSS助手加载中...';
-        badge.style.cssText = 'position:fixed;bottom:10px;left:10px;z-index:999999;background:#409eff;color:#fff;padding:4px 10px;border-radius:4px;font-size:12px;font-family:sans-serif;';
-        document.body.appendChild(badge);
+        // 安全检查：只在职位搜索页初始化，避免在其他页面干扰
+        const url = window.location.href;
+        const isJobPage = url.includes('/web/geek/job') || url.includes('/geek/job');
+        if (!isJobPage) {
+            console.log('[BOSS助手] 当前非职位搜索页，跳过初始化:', url);
+            return;
+        }
+
+        console.log('[BOSS助手] BOSS直聘自动沟通助手 v1.0.0');
+        console.log('[BOSS助手] 当前页面:', url);
 
         try {
-            Logger.log('BOSS直聘自动沟通助手 v1.0.0 已加载');
-
-            // 检查是否在正确的页面
-            const url = window.location.href;
-            Logger.log(`当前页面: ${url}`);
-
-            // 加载配置
             const config = ConfigStore.load();
-            Logger.log(`配置已加载: ${config.keywords.length} 个关键词, 延迟 ${config.minDelaySec}-${config.maxDelaySec} 秒`);
+            console.log('[BOSS助手] 配置已加载:', config.keywords.length, '个关键词');
 
             // 初始化 UI 面板
             UIPanel.init();
-            badge.textContent = 'BOSS助手 ✅';
-            setTimeout(() => { if (badge.parentNode) badge.remove(); }, 2000);
+            console.log('[BOSS助手] 配置面板已就绪');
 
-            // 执行初步扫描以发现选择器
+            // 执行初步扫描以发现选择器（仅发现，不自动执行）
             JobScanner.discoverCardSelector();
 
-            // 初始化反检测层
+            // 初始化反检测层（仅页面可见性监听，不启动滚动）
             AntiDetection.initVisibilityListener();
-            AntiDetection.startScrollTimer();
 
-            // 初始化弹窗处理
-            PopupHandler.init();
+            console.log('[BOSS助手] 初始化完成 ✅');
+            console.log('[BOSS助手] 提示: 在配置面板中设置关键词，然后点击「开始」按钮');
 
-            // 启动 DOM 监听
-            initObserver();
-
-            // 如果配置为自动启动，则开始
-            if (config.enabled) {
-                Logger.log('自动启动模式，开始扫描...');
-                Scheduler.start();
-            }
-
-            Logger.log('初始化完成 ✅', 'success');
         } catch (err) {
             console.error('[BOSS助手] 初始化失败:', err);
-            Logger.log('初始化失败: ' + err.message, 'error');
-            badge.textContent = 'BOSS助手 ❌ 初始化失败，请查看控制台';
-            badge.style.background = '#f56c6c';
-            // 不自动移除错误提示
         }
     }
 
-    // 启动初始化
+    // 延迟初始化 — 等页面完全稳定后再注入，避免触发BOSS安全检测
     function tryInit() {
-        // 等待 body 就绪
         if (!document.body) {
-            setTimeout(tryInit, 200);
+            setTimeout(tryInit, 500);
             return;
         }
-        init();
+        // 等待 8 秒让 BOSS 的安全脚本先执行完毕
+        setTimeout(init, 8000);
     }
 
+    // DOM 加载完成后再等 8 秒
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', tryInit);
     } else {
-        // DOM 已加载，但 body 可能在 SPA 中尚未挂载
-        setTimeout(tryInit, 1500);
+        tryInit();
     }
 
 })();
