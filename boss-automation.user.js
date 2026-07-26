@@ -642,10 +642,11 @@
                     font-family: 'Consolas', 'Courier New', monospace;
                     font-size: 11px;
                     line-height: 1.5;
+                    user-select: text;
                 }
                 .log-area::-webkit-scrollbar { width: 4px; }
                 .log-area::-webkit-scrollbar-thumb { background: #555; border-radius: 2px; }
-                .log-entry { word-break: break-all; }
+                .log-entry { word-break: break-all; user-select: text; }
                 .log-entry.info { color: #9cdcfe; }
                 .log-entry.warn { color: var(--warning); }
                 .log-entry.error { color: var(--danger); }
