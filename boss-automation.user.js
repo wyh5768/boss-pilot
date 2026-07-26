@@ -1264,26 +1264,27 @@
     // ============================================================
 
     const JobScanner = (() => {
-        // ---- 选择器候选列表（按优先级尝试） ----
+        // ---- 选择器候选列表（按优先级尝试）--基于BOSS真实DOM ----
         const CARD_SELECTOR_CANDIDATES = [
-            '[data-lid]',
-            'li[class*="job-card"]',
-            '.job-card-wrapper',
+            '.job-card-wrap',
+            '.job-card-box',
             '.job-card',
+            '.job-card-wrapper',
             '.job-primary',
+            '[data-lid]',
             'li[class*="job"]',
         ];
 
         // 职位名称选择器
         const TITLE_SELECTORS = [
-            '.job-name', '.job-title', '[class*="job-name"]',
+            '.job-title', '.job-name', '[class*="job-title"]',
             'a[class*="title"]', '.name', 'h3[class*="name"]',
         ];
 
         // 公司名称选择器
         const COMPANY_SELECTORS = [
-            '.company-name', '.company-text', '[class*="company"]',
-            'a[class*="company"]', 'h3 a',
+            '.company-name', '.company-text', '.boss-logo + .company',
+            '.company-tag', 'a[class*="company"]', '[class*="company-name"]',
         ];
 
         // 薪资选择器
@@ -1297,11 +1298,11 @@
             '.city', '[class*="city"]',
         ];
 
-        // 标签选择器（包含学历、经验等信息）
-        const TAG_SELECTORS = '.tag-list, .job-tags, [class*="tag"], .info-detail, .job-info';
+        // 标签选择器（包含学历、经验等信息）--BOSS可能在 .job-info 内
+        const TAG_SELECTORS = '.job-info, .tag-list, .job-tags, [class*="tag"], .info-detail';
 
         // "沟通"按钮匹配文本
-        const CONTACT_BTN_TEXTS = ['立即沟通', '沟通', '继续沟通'];
+        const CONTACT_BTN_TEXTS = ['立即沟通', '沟通', '继续沟通', '立即联系'];
         const SKIP_BTN_TEXTS = ['已沟通', '不可沟通', '已发简历', '已投递', '查看详情'];
 
         // 已发现的卡片选择器（缓存）
@@ -1471,20 +1472,25 @@
 
         // ---- 查找沟通按钮 ----
         function findContactButton(cardEl) {
-            const allBtns = cardEl.querySelectorAll('a, button, [role="button"], span[class*="btn"]');
+            // 优先在 .job-card-footer 内查找
+            const footer = cardEl.querySelector('.job-card-footer');
+            const searchRoot = footer || cardEl;
+            const allBtns = searchRoot.querySelectorAll('a, button, [role="button"], span[class*="btn"]');
+            // 精确匹配
             for (const el of allBtns) {
                 const text = el.textContent.trim();
-                // 检查是否匹配「立即沟通」等
-                if (CONTACT_BTN_TEXTS.some(t => text === t || text.startsWith(t))) {
-                    return el;
-                }
+                if (CONTACT_BTN_TEXTS.some(t => text === t)) return el;
             }
-            // 更宽松的匹配
-            for (const el of allBtns) {
+            // 宽松匹配整个卡片
+            const allEl = cardEl.querySelectorAll('a, button, [role="button"], span[class*="btn"]');
+            for (const el of allEl) {
                 const text = el.textContent.trim();
-                if (text.includes('沟通') && !SKIP_BTN_TEXTS.some(t => text.includes(t))) {
-                    return el;
-                }
+                if (CONTACT_BTN_TEXTS.some(t => text.startsWith(t) || text === t)) return el;
+            }
+            // 包含"沟通"且非跳过状态
+            for (const el of allEl) {
+                const text = el.textContent.trim();
+                if (text.includes('沟通') && !SKIP_BTN_TEXTS.some(t => text.includes(t))) return el;
             }
             return null;
         }
@@ -2272,7 +2278,7 @@
 
         // 安全检查：只在职位搜索页初始化，避免在其他页面干扰
         const url = window.location.href;
-        const isJobPage = url.includes('/web/geek/job') || url.includes('/geek/job');
+        const isJobPage = url.includes('/web/geek/job');
         if (!isJobPage) {
             console.log('[BOSS助手] 当前非职位搜索页，跳过初始化:', url);
             return;
