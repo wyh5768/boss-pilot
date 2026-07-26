@@ -115,11 +115,6 @@
             minDelaySec: 3,              // 最小延迟（秒）
             maxDelaySec: 15,             // 最大延迟（秒）
             dailyLimit: 50,              // 每日沟通上限
-            filterCity: [],              // 城市筛选，如 ['北京', '上海']
-            filterSalaryMin: 0,          // 最低薪资（元/月），0=不限
-            filterSalaryMax: 0,          // 最高薪资（元/月），0=不限
-            filterEducation: [],         // 学历筛选，如 ['本科', '硕士']
-            filterJobType: [],           // 工作类型筛选：['全职', '实习']
             simulateScroll: true,        // 是否模拟滚动浏览
             autoStart: false,            // 页面加载后是否自动开始
             debugMode: false,            // 调试模式：高亮匹配职位、详细日志
@@ -297,18 +292,6 @@
     // ============================================================
 
     const UIPanel = (() => {
-        // 可供城市多选的常用城市列表
-        const COMMON_CITIES = [
-            '北京', '上海', '广州', '深圳', '杭州',
-            '成都', '武汉', '南京', '西安', '苏州',
-        ];
-
-        // 学历选项
-        const EDUCATION_OPTIONS = ['不限', '大专', '本科', '硕士', '博士'];
-
-        // 工作类型选项
-        const JOB_TYPE_OPTIONS = ['全职', '实习'];
-
         let hostEl = null;          // 宿主元素（挂载到 body）
         let shadowRoot = null;      // Shadow DOM 根节点
         let isMinimized = false;
@@ -684,21 +667,6 @@
                 `<span class="tag">${escHtml(k)}<span class="tag-close" data-kw="${escHtml(k)}">&times;</span></span>`
             ).join('');
 
-            const cityChecks = COMMON_CITIES.map(c =>
-                `<label class="check-item"><input type="checkbox" value="${c}" data-filter="city"
-                    ${config.filterCity.includes(c) ? 'checked' : ''}>${c}</label>`
-            ).join('');
-
-            const eduChecks = EDUCATION_OPTIONS.map(e =>
-                `<label class="check-item"><input type="checkbox" value="${e}" data-filter="education"
-                    ${config.filterEducation.includes(e) ? 'checked' : ''}>${e}</label>`
-            ).join('');
-
-            const jtChecks = JOB_TYPE_OPTIONS.map(j =>
-                `<label class="check-item"><input type="checkbox" value="${j}" data-filter="jobType"
-                    ${config.filterJobType.includes(j) ? 'checked' : ''}>${j}</label>`
-            ).join('');
-
             return `
             <div class="panel" id="panel">
                 <!-- 标题栏 -->
@@ -764,36 +732,6 @@
                         <div class="section-title">📊 每日沟通上限</div>
                         <input type="number" id="input-daily-limit" value="${config.dailyLimit}"
                                min="1" max="200" style="width:80px;">
-                    </div>
-
-                    <!-- 城市筛选 -->
-                    <div class="section">
-                        <div class="section-title">🏙 城市筛选</div>
-                        <div class="check-group" id="city-checks">${cityChecks}</div>
-                    </div>
-
-                    <!-- 薪资范围 -->
-                    <div class="section">
-                        <div class="section-title">💰 薪资范围（元/月）</div>
-                        <div class="salary-row">
-                            <input type="number" id="input-salary-min" value="${config.filterSalaryMin || ''}"
-                                   placeholder="最低" min="0" step="1000">
-                            <span>—</span>
-                            <input type="number" id="input-salary-max" value="${config.filterSalaryMax || ''}"
-                                   placeholder="最高" min="0" step="1000">
-                        </div>
-                    </div>
-
-                    <!-- 学历 -->
-                    <div class="section">
-                        <div class="section-title">🎓 学历要求</div>
-                        <div class="check-group" id="edu-checks">${eduChecks}</div>
-                    </div>
-
-                    <!-- 工作类型 -->
-                    <div class="section">
-                        <div class="section-title">💼 工作类型</div>
-                        <div class="check-group" id="jt-checks">${jtChecks}</div>
                     </div>
 
                     <!-- 滚动模拟 -->
@@ -887,8 +825,6 @@
                 inputMin: s.getElementById('input-min'),
                 inputMax: s.getElementById('input-max'),
                 inputDailyLimit: s.getElementById('input-daily-limit'),
-                inputSalaryMin: s.getElementById('input-salary-min'),
-                inputSalaryMax: s.getElementById('input-salary-max'),
                 toggleScroll: s.getElementById('toggle-scroll'),
                 toggleDebug: s.getElementById('toggle-debug'),
                 statClicked: s.getElementById('stat-clicked'),
@@ -1070,33 +1006,6 @@
                 updateStats(ConfigStore.getStats());
             });
 
-            // 薪资范围
-            dom.inputSalaryMin.addEventListener('change', () => {
-                const config = ConfigStore.load();
-                config.filterSalaryMin = parseInt(dom.inputSalaryMin.value) || 0;
-                debouncedSave(config);
-            });
-            dom.inputSalaryMax.addEventListener('change', () => {
-                const config = ConfigStore.load();
-                config.filterSalaryMax = parseInt(dom.inputSalaryMax.value) || 0;
-                debouncedSave(config);
-            });
-
-            // 多选：城市、学历、工作类型
-            shadowRoot.querySelectorAll('[data-filter]').forEach(cb => {
-                cb.addEventListener('change', () => {
-                    const config = ConfigStore.load();
-                    const filterKey = cb.dataset.filter === 'city' ? 'filterCity'
-                        : cb.dataset.filter === 'education' ? 'filterEducation'
-                        : 'filterJobType';
-                    const checked = Array.from(
-                        shadowRoot.querySelectorAll(`[data-filter="${cb.dataset.filter}"]:checked`)
-                    ).map(el => el.value);
-                    config[filterKey] = checked;
-                    debouncedSave(config);
-                });
-            });
-
             // 滚动模拟
             dom.toggleScroll.addEventListener('change', () => {
                 const config = ConfigStore.load();
@@ -1189,26 +1098,11 @@
             dom.inputMin.value = config.minDelaySec;
             dom.inputMax.value = config.maxDelaySec;
             dom.inputDailyLimit.value = config.dailyLimit;
-            dom.inputSalaryMin.value = config.filterSalaryMin || '';
-            dom.inputSalaryMax.value = config.filterSalaryMax || '';
             dom.toggleScroll.checked = config.simulateScroll;
             dom.toggleDebug.checked = config.debugMode;
             refreshKeywordTags(config);
             refreshExcludeKeywordTags(config);
             updateStartStopButtons(config);
-
-            // 城市勾选
-            shadowRoot.querySelectorAll('[data-filter="city"]').forEach(cb => {
-                cb.checked = config.filterCity.includes(cb.value);
-            });
-            // 学历勾选
-            shadowRoot.querySelectorAll('[data-filter="education"]').forEach(cb => {
-                cb.checked = config.filterEducation.includes(cb.value);
-            });
-            // 工作类型勾选
-            shadowRoot.querySelectorAll('[data-filter="jobType"]').forEach(cb => {
-                cb.checked = config.filterJobType.includes(cb.value);
-            });
         }
 
         function updateStartStopButtons(config) {
@@ -1365,15 +1259,6 @@
         const SALARY_SELECTORS = [
             '.salary', '[class*="salary"]', '.red', '.job-salary',
         ];
-
-        // 城市/地区选择器
-        const CITY_SELECTORS = [
-            '.job-area', '.area', '[class*="area"]',
-            '.city', '[class*="city"]',
-        ];
-
-        // 标签选择器（包含学历、经验等信息）--BOSS可能在 .job-info 内
-        const TAG_SELECTORS = '.job-info, .tag-list, .job-tags, [class*="tag"], .info-detail';
 
         // "沟通"按钮匹配文本
         const CONTACT_BTN_TEXTS = ['立即沟通', '沟通', '继续沟通', '立即联系'];
@@ -1538,54 +1423,6 @@
             return extractText(cardEl, SALARY_SELECTORS);
         }
 
-        // ---- 提取城市 ----
-        function extractCity(cardEl) {
-            return extractText(cardEl, CITY_SELECTORS);
-        }
-
-        // ---- 提取标签（学历、经验等） ----
-        function extractTags(cardEl) {
-            const tagEl = cardEl.querySelector(TAG_SELECTORS);
-            if (!tagEl) return [];
-            // 获取所有文本片段
-            const items = [];
-            const spans = tagEl.querySelectorAll('li, span, .tag-item, [class*="tag"]');
-            if (spans.length > 0) {
-                spans.forEach(s => {
-                    const t = s.textContent.trim();
-                    if (t) items.push(t);
-                });
-            } else {
-                // 直接按分隔符拆分
-                const full = tagEl.textContent.trim();
-                full.split(/[、，,/\s]+/).forEach(t => {
-                    if (t) items.push(t);
-                });
-            }
-            return items;
-        }
-
-        // ---- 提取学历 ----
-        function extractEducation(tags) {
-            const eduKeywords = ['博士', '硕士', '本科', '大专', '学历不限'];
-            for (const tag of tags) {
-                for (const ek of eduKeywords) {
-                    if (tag.includes(ek)) return ek;
-                }
-            }
-            return '';
-        }
-
-        // ---- 提取工作类型（实习/全职） ----
-        function extractJobType(tags, title) {
-            // 先检查职位名称
-            const combined = [...tags, title].join(' ');
-            if (/实习/.test(combined)) return '实习';
-            if (/全职/.test(combined)) return '全职';
-            // 默认不明确，返回空
-            return '';
-        }
-
         // ---- 查找沟通按钮（会话前检查：确认页面存在"立即沟通"元素） ----
         // 缓存：同一轮 scan() 中复用全局扫描结果
         var _cachedContactBtn = null;
@@ -1656,56 +1493,8 @@
             return true;
         }
 
-        // ---- 薪资解析 ----
-        function parseSalary(salaryText) {
-            // 支持格式：
-            // "15k-25k", "15K-25K", "15000-25000", "15000-25000元/月"
-            // "薪资面议" → null
-            // "15k-25k·14薪" → min:15000, max:25000
-            if (!salaryText || salaryText.includes('面议') || salaryText.includes('薪资')) return null;
-
-            // 清理文本
-            let text = salaryText.toLowerCase()
-                .replace(/元\/月/g, '')
-                .replace(/·\d+薪/g, '')
-                .replace(/\/月/g, '')
-                .trim();
-
-            // 匹配 "15k-25k" 或 "15000-25000"
-            const rangeMatch = text.match(/([\d.]+)\s*[kK]?\s*[-—~到]\s*([\d.]+)\s*[kK]?/);
-            if (rangeMatch) {
-                let min = parseFloat(rangeMatch[1]);
-                let max = parseFloat(rangeMatch[2]);
-                // 如果包含 k/K，乘以 1000
-                if (/[kK]/.test(text)) {
-                    min *= 1000;
-                    max *= 1000;
-                }
-                return { min: Math.round(min), max: Math.round(max) };
-            }
-
-            // 匹配单一数值 "15k" 或 "15000"
-            const singleMatch = text.match(/([\d.]+)\s*[kK]?/);
-            if (singleMatch) {
-                let val = parseFloat(singleMatch[1]);
-                if (text.includes('k') || text.includes('K')) val *= 1000;
-                val = Math.round(val);
-                return { min: val, max: val };
-            }
-
-            return null;
-        }
 
         // ---- 薪资匹配 ----
-        function matchSalary(salaryText, minSalary, maxSalary) {
-            if (minSalary === 0 && maxSalary === 0) return true;
-            const parsed = parseSalary(salaryText);
-            if (!parsed) return true; // 无法解析时不筛选
-
-            if (minSalary > 0 && parsed.max < minSalary) return false;
-            if (maxSalary > 0 && parsed.min > maxSalary) return false;
-            return true;
-        }
 
         // ---- 关键词匹配 ----
         function matchKeywords(title, keywords) {
@@ -1715,25 +1504,10 @@
         }
 
         // ---- 城市匹配 ----
-        function matchCity(cityText, filterCities) {
-            if (!filterCities || filterCities.length === 0) return true;
-            return filterCities.some(c => cityText.includes(c));
-        }
 
         // ---- 学历匹配 ----
-        function matchEducation(education, filterEducation) {
-            if (!filterEducation || filterEducation.length === 0) return true;
-            if (filterEducation.includes('不限')) return true;
-            if (!education) return true; // 未能提取学历时不筛选
-            return filterEducation.some(e => education.includes(e));
-        }
 
         // ---- 工作类型匹配 ----
-        function matchJobType(jobType, filterJobType) {
-            if (!filterJobType || filterJobType.length === 0) return true;
-            if (!jobType) return true; // 未能提取时不过滤
-            return filterJobType.some(j => jobType.includes(j));
-        }
 
         // ---- 主扫描函数 ----
         function scan() {
@@ -1786,33 +1560,14 @@
                         }
                     }
 
-                    // 5. 提取城市
-                    var city = extractCity(card);
-                    if (!matchCity(city, config.filterCity)) continue;
-
-                    // 6. 提取标签
-                    var tags = extractTags(card);
-
-                    // 7. 学历匹配
-                    var education = extractEducation(tags);
-                    if (!matchEducation(education, config.filterEducation)) continue;
-
-                    // 8. 工作类型匹配
-                    var jobType = extractJobType(tags, title);
-                    if (!matchJobType(jobType, config.filterJobType)) continue;
-
-                    // 9. 薪资匹配
-                    var salaryText = extractSalaryText(card);
-                    if (!matchSalary(salaryText, config.filterSalaryMin, config.filterSalaryMax)) continue;
-
-                    // 10. 查找沟通按钮（缓存全局扫描）
+                    // 5. 查找沟通按钮（缓存全局扫描）
                     var btn = findContactButton(card);
                     if (!btn) {
                         noButton++;
                         continue;
                     }
 
-                    // 11. 检查按钮状态
+                    // 6. 检查按钮状态
                     if (!isButtonClickable(btn)) {
                         var btnText = btn.textContent.trim();
                         if (btnText.includes('已沟通')) {
@@ -1823,17 +1578,14 @@
                         continue;
                     }
 
-                    // 12. 提取公司 & 构建结果
+                    // 7. 构建结果
                     var company = extractCompany(card);
+                    var salaryText = extractSalaryText(card);
                     var result = {
                         jobId: jobId,
                         title: title,
                         company: company,
                         salary: salaryText,
-                        city: city,
-                        education: education,
-                        jobType: jobType,
-                        tags: tags,
                         button: btn,
                         cardElement: card,
                     };
@@ -1893,12 +1645,8 @@
             extractJobTitle,
             extractCompany,
             extractSalaryText,
-            extractCity,
-            extractEducation,
-            extractJobType,
             findContactButton,
             isButtonClickable,
-            parseSalary,
             CONTACT_BTN_TEXTS,
             SKIP_BTN_TEXTS,
             highlightAllCards,
