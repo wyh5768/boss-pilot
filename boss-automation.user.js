@@ -1605,7 +1605,10 @@
         // ---- 主扫描函数 ----
         function scan() {
             const sel = getCardSelector();
-            if (!sel) return [];
+            if (!sel) {
+                Logger.log('扫描失败: 未发现职位卡片选择器', 'warn');
+                return [];
+            }
 
             const doc = getTargetDoc();
             const cards = doc.querySelectorAll(sel);
@@ -1614,47 +1617,120 @@
             const processedIds = new Set(processedData.ids);
             const results = [];
 
+            // ---- 分步诊断计数器 ----
+            let diag = {
+                total: cards.length,
+                noJobId: 0,
+                alreadyProcessed: 0,
+                noTitle: 0,
+                kwNoMatch: 0,
+                cityNoMatch: 0,
+                eduNoMatch: 0,
+                jtNoMatch: 0,
+                salaryNoMatch: 0,
+                noButton: 0,
+                btnNotClickable: 0,
+                matched: 0,
+                errors: 0,
+                // 采样：每步保留前几个失败样本
+                sampleNoJobId: [],
+                sampleNoTitle: [],
+                sampleKwNoMatch: [],
+                sampleNoButton: [],
+                sampleBtnTexts: [],
+            };
+
             for (const card of cards) {
                 try {
                     // 1. 提取职位 ID
                     const jobId = extractJobId(card);
-                    if (!jobId) continue;
+                    if (!jobId) {
+                        diag.noJobId++;
+                        if (diag.sampleNoJobId.length < 3) {
+                            diag.sampleNoJobId.push(card.outerHTML.substring(0, 120));
+                        }
+                        continue;
+                    }
 
                     // 2. 去重：跳过已处理的
-                    if (processedIds.has(jobId)) continue;
+                    if (processedIds.has(jobId)) {
+                        diag.alreadyProcessed++;
+                        continue;
+                    }
 
                     // 3. 提取职位名称
                     const title = extractJobTitle(card);
-                    if (!title) continue;
+                    if (!title) {
+                        diag.noTitle++;
+                        if (diag.sampleNoTitle.length < 3) {
+                            diag.sampleNoTitle.push('jobId=' + jobId + ' html=' + card.outerHTML.substring(0, 100));
+                        }
+                        continue;
+                    }
 
                     // 4. 关键词匹配
-                    if (!matchKeywords(title, config.keywords)) continue;
+                    if (!matchKeywords(title, config.keywords)) {
+                        diag.kwNoMatch++;
+                        if (diag.sampleKwNoMatch.length < 5) {
+                            diag.sampleKwNoMatch.push(title);
+                        }
+                        continue;
+                    }
 
                     // 5. 提取城市
                     const city = extractCity(card);
-                    if (!matchCity(city, config.filterCity)) continue;
+                    if (!matchCity(city, config.filterCity)) {
+                        diag.cityNoMatch++;
+                        continue;
+                    }
 
                     // 6. 提取标签
                     const tags = extractTags(card);
 
                     // 7. 提取学历
                     const education = extractEducation(tags);
-                    if (!matchEducation(education, config.filterEducation)) continue;
+                    if (!matchEducation(education, config.filterEducation)) {
+                        diag.eduNoMatch++;
+                        continue;
+                    }
 
                     // 8. 提取工作类型
                     const jobType = extractJobType(tags, title);
-                    if (!matchJobType(jobType, config.filterJobType)) continue;
+                    if (!matchJobType(jobType, config.filterJobType)) {
+                        diag.jtNoMatch++;
+                        continue;
+                    }
 
                     // 9. 提取薪资
                     const salaryText = extractSalaryText(card);
-                    if (!matchSalary(salaryText, config.filterSalaryMin, config.filterSalaryMax)) continue;
+                    if (!matchSalary(salaryText, config.filterSalaryMin, config.filterSalaryMax)) {
+                        diag.salaryNoMatch++;
+                        continue;
+                    }
 
                     // 10. 查找沟通按钮
                     const btn = findContactButton(card);
-                    if (!btn) continue;
+                    if (!btn) {
+                        diag.noButton++;
+                        if (diag.sampleNoButton.length < 5) {
+                            // 收集卡片内的所有按钮文本
+                            const allBtns = card.querySelectorAll('a, button, span, div');
+                            const btnTexts = [];
+                            allBtns.forEach(function(b) {
+                                var t = b.textContent.trim();
+                                if (t.length > 0 && t.length < 20) btnTexts.push(t);
+                            });
+                            diag.sampleNoButton.push(title + ' [按钮文本:' + btnTexts.slice(0,5).join('|') + ']');
+                        }
+                        continue;
+                    }
 
                     // 11. 检查按钮状态
                     if (!isButtonClickable(btn)) {
+                        diag.btnNotClickable++;
+                        if (diag.sampleBtnTexts.length < 5) {
+                            diag.sampleBtnTexts.push(title + ' → 按钮:"' + btn.textContent.trim() + '"');
+                        }
                         // 如果按钮是"已沟通"状态，也标记为已处理
                         const btnText = btn.textContent.trim();
                         if (btnText.includes('已沟通')) {
@@ -1690,13 +1766,51 @@
                     }
 
                     results.push(result);
+                    diag.matched++;
                 } catch (err) {
-                    Logger.log(`扫描卡片异常: ${err.message}`, 'error');
+                    diag.errors++;
                 }
             }
 
+            // ---- 输出诊断报告 ----
+            Logger.log('--- 扫描诊断 [' + sel + '] ---');
+            Logger.log('卡片总数: ' + diag.total
+                + ' | 无ID: ' + diag.noJobId
+                + ' | 已处理: ' + diag.alreadyProcessed
+                + ' | 无标题: ' + diag.noTitle);
+            Logger.log('关键词不匹配: ' + diag.kwNoMatch
+                + ' | 城市不匹配: ' + diag.cityNoMatch
+                + ' | 学历不匹配: ' + diag.eduNoMatch
+                + ' | 类型不匹配: ' + diag.jtNoMatch
+                + ' | 薪资不匹配: ' + diag.salaryNoMatch);
+            Logger.log('无沟通按钮: ' + diag.noButton
+                + ' | 按钮不可点击: ' + diag.btnNotClickable
+                + ' | 匹配成功: ' + diag.matched
+                + ' | 异常: ' + diag.errors);
+
+            // 输出样本信息
+            if (diag.sampleNoJobId.length > 0) {
+                Logger.log('⚠ 无ID样本(前3): ' + diag.sampleNoJobId.join(' | '), 'warn');
+            }
+            if (diag.sampleNoTitle.length > 0) {
+                Logger.log('⚠ 无标题样本: ' + diag.sampleNoTitle.join(' | '), 'warn');
+            }
+            if (diag.sampleKwNoMatch.length > 0) {
+                Logger.log('⚠ 关键词不匹配职位名(前5): ' + diag.sampleKwNoMatch.join(', '), 'warn');
+            }
+            if (diag.sampleNoButton.length > 0) {
+                Logger.log('⚠ 无沟通按钮样本(前5): ' + diag.sampleNoButton.join(' | '), 'warn');
+            }
+            if (diag.sampleBtnTexts.length > 0) {
+                Logger.log('⚠ 按钮不可点击样本: ' + diag.sampleBtnTexts.join(' | '), 'warn');
+            }
+
             if (results.length > 0) {
-                Logger.log(`扫描结果: 发现 ${results.length} 个匹配职位`, 'success');
+                Logger.log('✅ 扫描结果: 发现 ' + results.length + ' 个匹配职位', 'success');
+            } else if (diag.total === 0) {
+                Logger.log('❌ 选择器 "' + sel + '" 未匹配到任何卡片！DOM可能已变化', 'error');
+            } else {
+                Logger.log('❌ 0个匹配 — 请检查上方诊断信息确定过滤原因', 'warn');
             }
 
             return results;
