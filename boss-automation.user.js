@@ -1305,27 +1305,55 @@
 
         // 已发现的卡片选择器（缓存）
         let discoveredCardSelector = null;
+        let targetDocument = null;  // 目标文档（可能是iframe内部）
+
+        // ---- 获取目标文档（自动处理iframe） ----
+        function getTargetDoc() {
+            // 先尝试主文档
+            for (const sel of CARD_SELECTOR_CANDIDATES) {
+                if (document.querySelectorAll(sel).length >= 3) {
+                    targetDocument = document;
+                    return document;
+                }
+            }
+            // 主文档没有，尝试 iframe
+            const iframes = document.querySelectorAll('iframe');
+            for (const iframe of iframes) {
+                try {
+                    const doc = iframe.contentDocument || iframe.contentWindow.document;
+                    if (!doc) continue;
+                    for (const sel of CARD_SELECTOR_CANDIDATES) {
+                        if (doc.querySelectorAll(sel).length >= 3) {
+                            targetDocument = doc;
+                            Logger.log('发现职位在iframe中', 'success');
+                            return doc;
+                        }
+                    }
+                } catch(e) {
+                    // 跨域iframe无法访问，跳过
+                }
+            }
+            return document; // 回退到主文档
+        }
 
         // ---- 选择器发现 ----
         function discoverCardSelector() {
             if (discoveredCardSelector) return discoveredCardSelector;
+            const doc = getTargetDoc();
             for (const sel of CARD_SELECTOR_CANDIDATES) {
-                const cards = document.querySelectorAll(sel);
+                const cards = doc.querySelectorAll(sel);
                 if (cards.length >= 3) {
                     discoveredCardSelector = sel;
                     Logger.log(`已发现职位卡片选择器: "${sel}" (匹配 ${cards.length} 个)`, 'success');
                     return sel;
                 }
             }
-            // 都匹配不到，尝试最通用的
             Logger.log('无法发现职位卡片选择器，请确认当前在职位搜索页面', 'warn');
             return null;
         }
 
         function getCardSelector() {
-            // 每次都尝试发现（页面切换后可能变化）
-            const sel = discoverCardSelector();
-            return sel;
+            return discoverCardSelector();
         }
 
         // ---- 辅助：从元素提取文本 ----
@@ -1572,7 +1600,8 @@
             const sel = getCardSelector();
             if (!sel) return [];
 
-            const cards = document.querySelectorAll(sel);
+            const doc = getTargetDoc();
+            const cards = doc.querySelectorAll(sel);
             const config = ConfigStore.load();
             const processedData = ConfigStore.getProcessedIds();
             const processedIds = new Set(processedData.ids);
@@ -1670,7 +1699,8 @@
         function highlightAllCards() {
             const sel = getCardSelector();
             if (!sel) return;
-            const cards = document.querySelectorAll(sel);
+            const doc = getTargetDoc();
+            const cards = doc.querySelectorAll(sel);
             cards.forEach(c => {
                 if (c.dataset.bossMatched !== 'true') {
                     c.style.outline = '1px dotted #ddd';
@@ -2261,22 +2291,40 @@
             // DOM 诊断（面板就绪 2 秒后输出到日志区）
             setTimeout(function() {
                 Logger.log('--- DOM诊断 ---', 'info');
+                Logger.log('URL: ' + url);
                 Logger.log('iframe数: ' + document.querySelectorAll('iframe').length);
-                var tests = ['[data-lid]','.job-card-wrapper','.job-primary','li[class*="job"]','[class*="card"]','[class*="result"]'];
-                var has = false;
-                tests.forEach(function(s) {
-                    var n = document.querySelectorAll(s).length;
-                    if (n > 0) { Logger.log('  ' + s + ': ' + n); has = true; }
+
+                // 遍历iframe内容
+                var ifs = document.querySelectorAll('iframe');
+                ifs.forEach(function(iframe, i) {
+                    try {
+                        var doc = iframe.contentDocument || iframe.contentWindow.document;
+                        if (!doc) { Logger.log('iframe['+i+']: 无权限访问(跨域)'); return; }
+                        var cards = doc.querySelectorAll('[data-lid],li[class*="job"],.job-card,[class*="card"]');
+                        Logger.log('iframe['+i+'] 内卡片: ' + cards.length + ' | body文本: ' + (doc.body?doc.body.innerText.substring(0,60):''));
+                    } catch(e) {
+                        Logger.log('iframe['+i+']: 跨域无法访问');
+                    }
                 });
-                if (!has) Logger.log('  所有选择器匹配0! 页面可能是iframe加载', 'warn');
-                var allEl = document.querySelectorAll('a,button,span');
-                var btnCount = 0;
-                allEl.forEach(function(el) {
+
+                // 主文档：列出所有有class的div/li
+                var classCounts = {};
+                document.querySelectorAll('div[class],li[class],section[class]').forEach(function(el){
+                    var cls = el.className.toString().split(' ')[0].substring(0,30);
+                    classCounts[cls] = (classCounts[cls]||0)+1;
+                });
+                var top = Object.entries(classCounts).sort(function(a,b){return b[1]-a[1];}).slice(0,10);
+                Logger.log('主文档Top10类名: ' + top.map(function(e){return e[0]+'('+e[1]+')';}).join(', '));
+
+                // 查找含沟/通的元素
+                var btns = [];
+                document.querySelectorAll('a,button,span,div').forEach(function(el){
                     var t = el.textContent.trim();
-                    if (t.indexOf('沟')>=0 || t.indexOf('通')>=0) { btnCount++; }
+                    if (t==='立即沟通'||t==='沟通'||t==='继续沟通'||(t.indexOf('沟')>=0&&t.indexOf('通')>=0)) btns.push(t.substring(0,30));
                 });
-                Logger.log('含沟/通按钮: ' + btnCount);
-                Logger.log('body文本: ' + (document.body?document.body.innerText.substring(0,100):'无').replace(/\n/g,' '));
+                Logger.log('含沟通元素: ' + btns.length + (btns.length>0?' ['+btns.slice(0,5).join(', ')+']':''));
+
+                Logger.log('主文档body前100字: ' + (document.body?document.body.innerText.substring(0,100):''));
                 Logger.log('--- 诊断结束 ---');
             }, 2000);
 
