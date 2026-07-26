@@ -2205,10 +2205,34 @@
                 return;
             }
 
-            // 步骤1: 点击卡片（选中职位，触发右侧面板更新）
+            // 步骤1: 点击卡片选中职位（触发右侧面板更新）
+            // BOSS用React事件委托，需要mousedown→mouseup→click完整序列
+            // 且目标必须是卡片内的可交互子元素（a链接或标题），不能是外层div
             Logger.log('点击卡片: ' + job.title);
+            var clickTarget = job.cardElement.querySelector('a[href*="job_detail"]')
+                          || job.cardElement.querySelector('a')
+                          || job.cardElement.querySelector('.job-title')
+                          || job.cardElement;
+            var rect = clickTarget.getBoundingClientRect();
+            var cx = rect.left + rect.width / 2;
+            var cy = rect.top + rect.height / 2;
+
             try {
-                job.cardElement.click();
+                // 完整的事件序列：让React合成事件系统捕获
+                clickTarget.dispatchEvent(new MouseEvent('mousedown', {
+                    view: window, bubbles: true, cancelable: true,
+                    clientX: cx, clientY: cy, button: 0,
+                }));
+                clickTarget.dispatchEvent(new MouseEvent('mouseup', {
+                    view: window, bubbles: true, cancelable: true,
+                    clientX: cx, clientY: cy, button: 0,
+                }));
+                clickTarget.dispatchEvent(new MouseEvent('click', {
+                    view: window, bubbles: true, cancelable: true,
+                    clientX: cx, clientY: cy, button: 0,
+                }));
+                // 原生click作为兜底
+                clickTarget.click();
             } catch(e) {
                 Logger.log('点击卡片失败: ' + e.message, 'error');
             }
