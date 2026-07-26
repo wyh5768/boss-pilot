@@ -1408,17 +1408,17 @@
             return Math.abs(hash).toString(36);
         }
 
-        // ---- 清洗职位名称（去除BOSS自定义字体编码的薪资） ----
+        // ---- 清洗职位名称（去除BOSS自定义字体编码的薪资乱码） ----
         function cleanTitle(rawTitle) {
             if (!rawTitle) return '';
-            // 移除 Unicode 私有区字符（U+E000-U+F8FF）及其后续的薪资模式
-            // BOSS使用自定义字体映射这些字符到数字，如 -K → 12-16K
-            var cleaned = rawTitle.replace(/[-]+-[-]+[kK]/g, '');
-            cleaned = cleaned.replace(/[-]+/g, '');
-            // 移除残留的 "·N薪" 模式
+            // BOSS 用 Unicode 私有区字符（U+E000-U+F8FF）配合自定义字体显示薪资数字
+            // 这些字符在文本中呈现为乱码，需要移除
+            var cleaned = rawTitle.replace(/[-]+/g, '');
+            // 移除残留的 "·N薪"、"元/月" 等后缀
             cleaned = cleaned.replace(/·\d+薪/g, '');
-            // 移除末尾的 -数字K 模式（如 "-16K"）
-            cleaned = cleaned.replace(/-[\d.]+\s*[kK]\S*/g, '');
+            cleaned = cleaned.replace(/元\/月/g, '');
+            // 移除末尾的 -数字K 模式（如 " -16K"）
+            cleaned = cleaned.replace(/\s*-\s*[\d.]+\s*[kK]\S*/gi, '');
             // 移除多余空格
             cleaned = cleaned.replace(/\s+/g, ' ').trim();
             return cleaned;
@@ -1677,133 +1677,62 @@
             const processedIds = new Set(processedData.ids);
             const results = [];
 
-            // ---- 分步诊断计数器 ----
-            let diag = {
-                total: cards.length,
-                noJobId: 0,
-                alreadyProcessed: 0,
-                noTitle: 0,
-                kwNoMatch: 0,
-                cityNoMatch: 0,
-                eduNoMatch: 0,
-                jtNoMatch: 0,
-                salaryNoMatch: 0,
-                noButton: 0,
-                btnNotClickable: 0,
-                matched: 0,
-                errors: 0,
-                // 采样：每步保留前几个失败样本
-                sampleNoJobId: [],
-                sampleNoTitle: [],
-                sampleKwNoMatch: [],
-                sampleNoButton: [],
-                sampleBtnTexts: [],
-            };
+            // 轻量计数器（仅用于关键操作的日志摘要）
+            var total = cards.length;
+            var matched = 0;
+            var alreadyProcessed = 0;
+            var noButton = 0;
+            var errors = 0;
 
-            for (const card of cards) {
+            for (var c = 0; c < cards.length; c++) {
+                var card = cards[c];
                 try {
                     // 1. 提取职位 ID
-                    const jobId = extractJobId(card);
-                    if (!jobId) {
-                        diag.noJobId++;
-                        if (diag.sampleNoJobId.length < 3) {
-                            diag.sampleNoJobId.push(card.outerHTML.substring(0, 120));
-                        }
-                        continue;
-                    }
+                    var jobId = extractJobId(card);
+                    if (!jobId) continue;
 
                     // 2. 去重：跳过已处理的
                     if (processedIds.has(jobId)) {
-                        diag.alreadyProcessed++;
+                        alreadyProcessed++;
                         continue;
                     }
 
                     // 3. 提取职位名称
-                    const title = extractJobTitle(card);
-                    if (!title) {
-                        diag.noTitle++;
-                        if (diag.sampleNoTitle.length < 3) {
-                            diag.sampleNoTitle.push('jobId=' + jobId + ' html=' + card.outerHTML.substring(0, 100));
-                        }
-                        continue;
-                    }
+                    var title = extractJobTitle(card);
+                    if (!title) continue;
 
                     // 4. 关键词匹配
-                    if (!matchKeywords(title, config.keywords)) {
-                        diag.kwNoMatch++;
-                        if (diag.sampleKwNoMatch.length < 5) {
-                            diag.sampleKwNoMatch.push(title);
-                        }
-                        continue;
-                    }
+                    if (!matchKeywords(title, config.keywords)) continue;
 
                     // 5. 提取城市
-                    const city = extractCity(card);
-                    if (!matchCity(city, config.filterCity)) {
-                        diag.cityNoMatch++;
-                        continue;
-                    }
+                    var city = extractCity(card);
+                    if (!matchCity(city, config.filterCity)) continue;
 
                     // 6. 提取标签
-                    const tags = extractTags(card);
+                    var tags = extractTags(card);
 
-                    // 7. 提取学历
-                    const education = extractEducation(tags);
-                    if (!matchEducation(education, config.filterEducation)) {
-                        diag.eduNoMatch++;
-                        continue;
-                    }
+                    // 7. 学历匹配
+                    var education = extractEducation(tags);
+                    if (!matchEducation(education, config.filterEducation)) continue;
 
-                    // 8. 提取工作类型
-                    const jobType = extractJobType(tags, title);
-                    if (!matchJobType(jobType, config.filterJobType)) {
-                        diag.jtNoMatch++;
-                        continue;
-                    }
+                    // 8. 工作类型匹配
+                    var jobType = extractJobType(tags, title);
+                    if (!matchJobType(jobType, config.filterJobType)) continue;
 
-                    // 9. 提取薪资
-                    const salaryText = extractSalaryText(card);
-                    if (!matchSalary(salaryText, config.filterSalaryMin, config.filterSalaryMax)) {
-                        diag.salaryNoMatch++;
-                        continue;
-                    }
+                    // 9. 薪资匹配
+                    var salaryText = extractSalaryText(card);
+                    if (!matchSalary(salaryText, config.filterSalaryMin, config.filterSalaryMax)) continue;
 
-                    // 10. 查找沟通按钮
-                    const btn = findContactButton(card);
+                    // 10. 查找沟通按钮（缓存全局扫描）
+                    var btn = findContactButton(card);
                     if (!btn) {
-                        diag.noButton++;
-                        if (diag.sampleNoButton.length < 5) {
-                            // 检查 li 祖先中是否有"沟通"
-                            var li = card.closest('li');
-                            var liText = li ? (li.textContent || '').replace(/\s+/g,' ').substring(0, 150) : 'NOLI';
-                            var hasGoutong = /沟通/.test(liText);
-                            // 全局找到最近的沟通元素距离
-                            var cardRect = card.getBoundingClientRect();
-                            var nearestDist = Infinity;
-                            var nearestText = '';
-                            document.querySelectorAll('a, button, span, div').forEach(function(el) {
-                                var t = el.textContent.trim();
-                                if (t === '立即沟通' || t === '沟通') {
-                                    var r = el.getBoundingClientRect();
-                                    if (r.width > 0 && r.height > 0) {
-                                        var d = Math.abs((r.top+r.height/2) - (cardRect.top+cardRect.height/2));
-                                        if (d < nearestDist) { nearestDist = d; nearestText = t; }
-                                    }
-                                }
-                            });
-                            diag.sampleNoButton.push(title + ' [liHas沟通:' + hasGoutong + ' nearestGlobal:"' + nearestText + '" dist:' + Math.round(nearestDist) + 'px]');
-                        }
+                        noButton++;
                         continue;
                     }
 
                     // 11. 检查按钮状态
                     if (!isButtonClickable(btn)) {
-                        diag.btnNotClickable++;
-                        if (diag.sampleBtnTexts.length < 5) {
-                            diag.sampleBtnTexts.push(title + ' → 按钮:"' + btn.textContent.trim() + '"');
-                        }
-                        // 如果按钮是"已沟通"状态，也标记为已处理
-                        const btnText = btn.textContent.trim();
+                        var btnText = btn.textContent.trim();
                         if (btnText.includes('已沟通')) {
                             ConfigStore.addProcessedId(jobId);
                             processedIds.add(jobId);
@@ -1812,19 +1741,17 @@
                         continue;
                     }
 
-                    // 12. 提取公司
-                    const company = extractCompany(card);
-
-                    // 13. 构建结果
-                    const result = {
-                        jobId,
-                        title,
-                        company,
+                    // 12. 提取公司 & 构建结果
+                    var company = extractCompany(card);
+                    var result = {
+                        jobId: jobId,
+                        title: title,
+                        company: company,
                         salary: salaryText,
-                        city,
-                        education,
-                        jobType,
-                        tags,
+                        city: city,
+                        education: education,
+                        jobType: jobType,
+                        tags: tags,
                         button: btn,
                         cardElement: card,
                     };
@@ -1837,52 +1764,28 @@
                     }
 
                     results.push(result);
-                    diag.matched++;
+                    matched++;
                 } catch (err) {
-                    diag.errors++;
+                    errors++;
                 }
             }
 
-            // ---- 输出诊断报告 ----
-            // 用摘要缓存：只有数据变化或调试模式时才输出详细报告
-            var diagKey = diag.total + '|' + diag.matched + '|' + diag.noButton + '|' + diag.alreadyProcessed + '|' + diag.errors;
-            var showDetail = config.debugMode || (diagKey !== scan._lastDiagKey);
-
-            if (showDetail) {
-                Logger.log('--- 扫描 [' + sel + '] '
-                    + diag.total + '卡片 '
-                    + diag.matched + '匹配 '
-                    + diag.alreadyProcessed + '已处理'
-                    + (diag.noButton > 0 ? ' ⚠' + diag.noButton + '无按钮' : '')
-                    + (diag.errors > 0 ? ' ⚠' + diag.errors + '异常' : '')
-                    + ' ---');
-                if (diag.kwNoMatch > 0) {
-                    Logger.log('关键词不匹配: ' + diag.kwNoMatch + ' | 城市: ' + diag.cityNoMatch
-                        + ' | 学历: ' + diag.eduNoMatch + ' | 类型: ' + diag.jtNoMatch
-                        + ' | 薪资: ' + diag.salaryNoMatch);
+            // 简洁日志（仅在有变化或异常时输出）
+            var summaryKey = total + '|' + matched + '|' + alreadyProcessed + '|' + noButton + '|' + errors;
+            if (summaryKey !== scan._lastKey) {
+                var parts = [];
+                if (matched > 0) parts.push(matched + '个匹配');
+                if (alreadyProcessed > 0) parts.push(alreadyProcessed + '个已处理');
+                if (noButton > 0) parts.push(noButton + '个无按钮');
+                if (errors > 0) parts.push(errors + '个异常');
+                var txt = parts.length > 0 ? parts.join(', ') : '无新职位';
+                if (matched > 0) {
+                    Logger.log('扫描: ' + txt, 'success');
+                } else if (noButton > 0 || errors > 0) {
+                    Logger.log('扫描: ' + txt, 'warn');
                 }
-                if (diag.sampleKwNoMatch.length > 0 && config.debugMode) {
-                    Logger.log('不匹配职位名(前5): ' + diag.sampleKwNoMatch.join(', '), 'warn');
-                }
-                if (diag.sampleNoButton.length > 0) {
-                    Logger.log('⚠ 无沟通按钮(前5): ' + diag.sampleNoButton.join(' | '), 'warn');
-                }
-                if (diag.sampleBtnTexts.length > 0) {
-                    Logger.log('⚠ 按钮不可点击: ' + diag.sampleBtnTexts.join(' | '), 'warn');
-                }
-                if (diag.total === 0) {
-                    Logger.log('❌ 选择器 "' + sel + '" 未匹配到任何卡片！DOM可能已变化', 'error');
-                } else if (results.length === 0 && diag.matched === 0) {
-                    Logger.log('❌ 0个匹配 — 请检查过滤条件', 'warn');
-                }
+                scan._lastKey = summaryKey;
             }
-
-            if (results.length > 0 && showDetail) {
-                Logger.log('✅ 队列就绪: ' + results.length + ' 个待沟通职位', 'success');
-            }
-
-            // 保存本次摘要用于下次比较
-            scan._lastDiagKey = diagKey;
 
             return results;
         }
@@ -2020,8 +1923,6 @@
                 })(evt);
             }
 
-            Logger.log(`模拟点击已分派到: ${element.textContent.trim().substring(0, 20)}`);
-
             // 在 click 事件发出后再直接调用 .click() 作为备用
             setTimeout(() => {
                 try {
@@ -2080,13 +1981,7 @@
 
         // ---- 页面可见性监听 ----
         function onVisibilityChange() {
-            if (document.hidden) {
-                visibilityPaused = true;
-                Logger.log('页面已隐藏，暂停操作');
-            } else {
-                visibilityPaused = false;
-                Logger.log('页面已恢复可见');
-            }
+            visibilityPaused = document.hidden;
         }
 
         function isVisible() {
@@ -2241,7 +2136,7 @@
             }
 
             if (queue.length === 0) {
-                Logger.log('队列为空，5秒后重试扫描...');
+                // 队列空时静默等待（定时扫描会自动填充）
                 timerId = setTimeout(processNext, 5000);
                 return;
             }
@@ -2502,7 +2397,7 @@
         if (initialized) return;
         initialized = true;
 
-        // 安全检查：只在职位搜索页初始化，避免在其他页面干扰
+        // 安全检查：只在职位搜索页初始化
         const url = window.location.href;
         const isJobPage = url.includes('/web/geek/job');
         if (!isJobPage) {
@@ -2511,7 +2406,6 @@
         }
 
         console.log('[BOSS助手] BOSS直聘自动沟通助手 v1.0.0');
-        console.log('[BOSS助手] 当前页面:', url);
 
         try {
             const config = ConfigStore.load();
@@ -2519,56 +2413,14 @@
 
             // 初始化 UI 面板
             UIPanel.init();
-            console.log('[BOSS助手] 配置面板已就绪');
 
-            // DOM 诊断（面板就绪 2 秒后输出到日志区）
-            setTimeout(function() {
-                Logger.log('--- DOM诊断 ---', 'info');
-                Logger.log('URL: ' + url);
-                Logger.log('iframe数: ' + document.querySelectorAll('iframe').length);
-
-                // 遍历iframe内容
-                var ifs = document.querySelectorAll('iframe');
-                ifs.forEach(function(iframe, i) {
-                    try {
-                        var doc = iframe.contentDocument || iframe.contentWindow.document;
-                        if (!doc) { Logger.log('iframe['+i+']: 无权限访问(跨域)'); return; }
-                        var cards = doc.querySelectorAll('[data-lid],li[class*="job"],.job-card,[class*="card"]');
-                        Logger.log('iframe['+i+'] 内卡片: ' + cards.length + ' | body文本: ' + (doc.body?doc.body.innerText.substring(0,60):''));
-                    } catch(e) {
-                        Logger.log('iframe['+i+']: 跨域无法访问');
-                    }
-                });
-
-                // 主文档：列出所有有class的div/li
-                var classCounts = {};
-                document.querySelectorAll('div[class],li[class],section[class]').forEach(function(el){
-                    var cls = el.className.toString().split(' ')[0].substring(0,30);
-                    classCounts[cls] = (classCounts[cls]||0)+1;
-                });
-                var top = Object.entries(classCounts).sort(function(a,b){return b[1]-a[1];}).slice(0,10);
-                Logger.log('主文档Top10类名: ' + top.map(function(e){return e[0]+'('+e[1]+')';}).join(', '));
-
-                // 查找含沟/通的元素
-                var btns = [];
-                document.querySelectorAll('a,button,span,div').forEach(function(el){
-                    var t = el.textContent.trim();
-                    if (t==='立即沟通'||t==='沟通'||t==='继续沟通'||(t.indexOf('沟')>=0&&t.indexOf('通')>=0)) btns.push(t.substring(0,30));
-                });
-                Logger.log('含沟通元素: ' + btns.length + (btns.length>0?' ['+btns.slice(0,5).join(', ')+']':''));
-
-                Logger.log('主文档body前100字: ' + (document.body?document.body.innerText.substring(0,100):''));
-                Logger.log('--- 诊断结束 ---');
-            }, 2000);
-
-            // 执行初步扫描以发现选择器（仅发现，不自动执行）
+            // 发现卡片选择器
             JobScanner.discoverCardSelector();
 
-            // 初始化反检测层（仅页面可见性监听，不启动滚动）
+            // 初始化反检测层
             AntiDetection.initVisibilityListener();
 
             console.log('[BOSS助手] 初始化完成 ✅');
-            console.log('[BOSS助手] 提示: 在配置面板中设置关键词，然后点击「开始」按钮');
 
         } catch (err) {
             console.error('[BOSS助手] 初始化失败:', err);
