@@ -1262,6 +1262,447 @@
         };
     })();
 
+    // ============================================================
+    //  组件 D: JobScanner（职位扫描器）
+    //  DOM 选择器发现、信息提取、关键词/城市/薪资/学历/工作类型匹配
+    // ============================================================
+
+    const JobScanner = (() => {
+        // ---- 选择器候选列表（按优先级尝试） ----
+        const CARD_SELECTOR_CANDIDATES = [
+            '[data-lid]',
+            'li[class*="job-card"]',
+            '.job-card-wrapper',
+            '.job-card',
+            '.job-primary',
+            'li[class*="job"]',
+        ];
+
+        // 职位名称选择器
+        const TITLE_SELECTORS = [
+            '.job-name', '.job-title', '[class*="job-name"]',
+            'a[class*="title"]', '.name', 'h3[class*="name"]',
+        ];
+
+        // 公司名称选择器
+        const COMPANY_SELECTORS = [
+            '.company-name', '.company-text', '[class*="company"]',
+            'a[class*="company"]', 'h3 a',
+        ];
+
+        // 薪资选择器
+        const SALARY_SELECTORS = [
+            '.salary', '[class*="salary"]', '.red', '.job-salary',
+        ];
+
+        // 城市/地区选择器
+        const CITY_SELECTORS = [
+            '.job-area', '.area', '[class*="area"]',
+            '.city', '[class*="city"]',
+        ];
+
+        // 标签选择器（包含学历、经验等信息）
+        const TAG_SELECTORS = '.tag-list, .job-tags, [class*="tag"], .info-detail, .job-info';
+
+        // "沟通"按钮匹配文本
+        const CONTACT_BTN_TEXTS = ['立即沟通', '沟通', '继续沟通'];
+        const SKIP_BTN_TEXTS = ['已沟通', '不可沟通', '已发简历', '已投递', '查看详情'];
+
+        // 已发现的卡片选择器（缓存）
+        let discoveredCardSelector = null;
+
+        // ---- 选择器发现 ----
+        function discoverCardSelector() {
+            if (discoveredCardSelector) return discoveredCardSelector;
+            for (const sel of CARD_SELECTOR_CANDIDATES) {
+                const cards = document.querySelectorAll(sel);
+                if (cards.length >= 3) {
+                    discoveredCardSelector = sel;
+                    Logger.log(`已发现职位卡片选择器: "${sel}" (匹配 ${cards.length} 个)`, 'success');
+                    return sel;
+                }
+            }
+            // 都匹配不到，尝试最通用的
+            Logger.log('无法发现职位卡片选择器，请确认当前在职位搜索页面', 'warn');
+            return null;
+        }
+
+        function getCardSelector() {
+            // 每次都尝试发现（页面切换后可能变化）
+            const sel = discoverCardSelector();
+            return sel;
+        }
+
+        // ---- 辅助：从元素提取文本 ----
+        function extractText(cardEl, selectors) {
+            for (const sel of selectors) {
+                const el = cardEl.querySelector(sel);
+                if (el && el.textContent.trim()) {
+                    return el.textContent.trim();
+                }
+            }
+            return '';
+        }
+
+        // ---- 提取职位 ID ----
+        function extractJobId(cardEl) {
+            // 尝试多种 data 属性
+            const id = cardEl.dataset.lid
+                || cardEl.dataset.jobid
+                || cardEl.dataset.id
+                || cardEl.dataset.ka
+                || cardEl.getAttribute('data-jobid')
+                || cardEl.getAttribute('data-id')
+                || cardEl.getAttribute('data-lid');
+            if (id) return String(id);
+
+            // 尝试从内部的链接提取
+            const link = cardEl.querySelector('a[href*="job_detail"]');
+            if (link) {
+                const match = link.href.match(/job_detail\/(\w+)/);
+                if (match) return match[1];
+            }
+
+            // 回退：使用 title+company 的 hash
+            const title = extractJobTitle(cardEl);
+            const company = extractCompany(cardEl);
+            if (title || company) {
+                return 'fallback_' + simpleHash(title + company);
+            }
+            return null;
+        }
+
+        function simpleHash(str) {
+            let hash = 0;
+            for (let i = 0; i < str.length; i++) {
+                const char = str.charCodeAt(i);
+                hash = ((hash << 5) - hash) + char;
+                hash |= 0; // 转为 32bit int
+            }
+            return Math.abs(hash).toString(36);
+        }
+
+        // ---- 提取职位名称 ----
+        function extractJobTitle(cardEl) {
+            return extractText(cardEl, TITLE_SELECTORS);
+        }
+
+        // ---- 提取公司名称 ----
+        function extractCompany(cardEl) {
+            return extractText(cardEl, COMPANY_SELECTORS);
+        }
+
+        // ---- 提取薪资文本 ----
+        function extractSalaryText(cardEl) {
+            return extractText(cardEl, SALARY_SELECTORS);
+        }
+
+        // ---- 提取城市 ----
+        function extractCity(cardEl) {
+            return extractText(cardEl, CITY_SELECTORS);
+        }
+
+        // ---- 提取标签（学历、经验等） ----
+        function extractTags(cardEl) {
+            const tagEl = cardEl.querySelector(TAG_SELECTORS);
+            if (!tagEl) return [];
+            // 获取所有文本片段
+            const items = [];
+            const spans = tagEl.querySelectorAll('li, span, .tag-item, [class*="tag"]');
+            if (spans.length > 0) {
+                spans.forEach(s => {
+                    const t = s.textContent.trim();
+                    if (t) items.push(t);
+                });
+            } else {
+                // 直接按分隔符拆分
+                const full = tagEl.textContent.trim();
+                full.split(/[、，,/\s]+/).forEach(t => {
+                    if (t) items.push(t);
+                });
+            }
+            return items;
+        }
+
+        // ---- 提取学历 ----
+        function extractEducation(tags) {
+            const eduKeywords = ['博士', '硕士', '本科', '大专', '学历不限'];
+            for (const tag of tags) {
+                for (const ek of eduKeywords) {
+                    if (tag.includes(ek)) return ek;
+                }
+            }
+            return '';
+        }
+
+        // ---- 提取工作类型（实习/全职） ----
+        function extractJobType(tags, title) {
+            // 先检查职位名称
+            const combined = [...tags, title].join(' ');
+            if (/实习/.test(combined)) return '实习';
+            if (/全职/.test(combined)) return '全职';
+            // 默认不明确，返回空
+            return '';
+        }
+
+        // ---- 查找沟通按钮 ----
+        function findContactButton(cardEl) {
+            const allBtns = cardEl.querySelectorAll('a, button, [role="button"], span[class*="btn"]');
+            for (const el of allBtns) {
+                const text = el.textContent.trim();
+                // 检查是否匹配「立即沟通」等
+                if (CONTACT_BTN_TEXTS.some(t => text === t || text.startsWith(t))) {
+                    return el;
+                }
+            }
+            // 更宽松的匹配
+            for (const el of allBtns) {
+                const text = el.textContent.trim();
+                if (text.includes('沟通') && !SKIP_BTN_TEXTS.some(t => text.includes(t))) {
+                    return el;
+                }
+            }
+            return null;
+        }
+
+        // ---- 检查按钮是否可点击 ----
+        function isButtonClickable(btn) {
+            if (!btn) return false;
+            const text = btn.textContent.trim();
+
+            // 不可沟通状态
+            if (SKIP_BTN_TEXTS.some(t => text.includes(t))) return false;
+
+            // 检查 disabled 属性
+            if (btn.hasAttribute('disabled') || btn.classList.contains('disabled')
+                || btn.classList.contains('btn-disabled')) {
+                return false;
+            }
+
+            // 检查父级是否包含 disabled class
+            let parent = btn.parentElement;
+            while (parent) {
+                if (parent.classList.contains('disabled')) return false;
+                parent = parent.parentElement;
+            }
+
+            // 检查按钮是否可见
+            const rect = btn.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) return false;
+
+            return true;
+        }
+
+        // ---- 薪资解析 ----
+        function parseSalary(salaryText) {
+            // 支持格式：
+            // "15k-25k", "15K-25K", "15000-25000", "15000-25000元/月"
+            // "薪资面议" → null
+            // "15k-25k·14薪" → min:15000, max:25000
+            if (!salaryText || salaryText.includes('面议') || salaryText.includes('薪资')) return null;
+
+            // 清理文本
+            let text = salaryText.toLowerCase()
+                .replace(/元\/月/g, '')
+                .replace(/·\d+薪/g, '')
+                .replace(/\/月/g, '')
+                .trim();
+
+            // 匹配 "15k-25k" 或 "15000-25000"
+            const rangeMatch = text.match(/([\d.]+)\s*[kK]?\s*[-—~到]\s*([\d.]+)\s*[kK]?/);
+            if (rangeMatch) {
+                let min = parseFloat(rangeMatch[1]);
+                let max = parseFloat(rangeMatch[2]);
+                // 如果包含 k/K，乘以 1000
+                if (/[kK]/.test(text)) {
+                    min *= 1000;
+                    max *= 1000;
+                }
+                return { min: Math.round(min), max: Math.round(max) };
+            }
+
+            // 匹配单一数值 "15k" 或 "15000"
+            const singleMatch = text.match(/([\d.]+)\s*[kK]?/);
+            if (singleMatch) {
+                let val = parseFloat(singleMatch[1]);
+                if (text.includes('k') || text.includes('K')) val *= 1000;
+                val = Math.round(val);
+                return { min: val, max: val };
+            }
+
+            return null;
+        }
+
+        // ---- 薪资匹配 ----
+        function matchSalary(salaryText, minSalary, maxSalary) {
+            if (minSalary === 0 && maxSalary === 0) return true;
+            const parsed = parseSalary(salaryText);
+            if (!parsed) return true; // 无法解析时不筛选
+
+            if (minSalary > 0 && parsed.max < minSalary) return false;
+            if (maxSalary > 0 && parsed.min > maxSalary) return false;
+            return true;
+        }
+
+        // ---- 关键词匹配 ----
+        function matchKeywords(title, keywords) {
+            if (!keywords || keywords.length === 0) return true;
+            const titleLower = title.toLowerCase();
+            return keywords.some(kw => titleLower.includes(kw.toLowerCase()));
+        }
+
+        // ---- 城市匹配 ----
+        function matchCity(cityText, filterCities) {
+            if (!filterCities || filterCities.length === 0) return true;
+            return filterCities.some(c => cityText.includes(c));
+        }
+
+        // ---- 学历匹配 ----
+        function matchEducation(education, filterEducation) {
+            if (!filterEducation || filterEducation.length === 0) return true;
+            if (filterEducation.includes('不限')) return true;
+            if (!education) return true; // 未能提取学历时不筛选
+            return filterEducation.some(e => education.includes(e));
+        }
+
+        // ---- 工作类型匹配 ----
+        function matchJobType(jobType, filterJobType) {
+            if (!filterJobType || filterJobType.length === 0) return true;
+            if (!jobType) return true; // 未能提取时不过滤
+            return filterJobType.some(j => jobType.includes(j));
+        }
+
+        // ---- 主扫描函数 ----
+        function scan() {
+            const sel = getCardSelector();
+            if (!sel) return [];
+
+            const cards = document.querySelectorAll(sel);
+            const config = ConfigStore.load();
+            const processedData = ConfigStore.getProcessedIds();
+            const processedIds = new Set(processedData.ids);
+            const results = [];
+
+            for (const card of cards) {
+                try {
+                    // 1. 提取职位 ID
+                    const jobId = extractJobId(card);
+                    if (!jobId) continue;
+
+                    // 2. 去重：跳过已处理的
+                    if (processedIds.has(jobId)) continue;
+
+                    // 3. 提取职位名称
+                    const title = extractJobTitle(card);
+                    if (!title) continue;
+
+                    // 4. 关键词匹配
+                    if (!matchKeywords(title, config.keywords)) continue;
+
+                    // 5. 提取城市
+                    const city = extractCity(card);
+                    if (!matchCity(city, config.filterCity)) continue;
+
+                    // 6. 提取标签
+                    const tags = extractTags(card);
+
+                    // 7. 提取学历
+                    const education = extractEducation(tags);
+                    if (!matchEducation(education, config.filterEducation)) continue;
+
+                    // 8. 提取工作类型
+                    const jobType = extractJobType(tags, title);
+                    if (!matchJobType(jobType, config.filterJobType)) continue;
+
+                    // 9. 提取薪资
+                    const salaryText = extractSalaryText(card);
+                    if (!matchSalary(salaryText, config.filterSalaryMin, config.filterSalaryMax)) continue;
+
+                    // 10. 查找沟通按钮
+                    const btn = findContactButton(card);
+                    if (!btn) continue;
+
+                    // 11. 检查按钮状态
+                    if (!isButtonClickable(btn)) {
+                        // 如果按钮是"已沟通"状态，也标记为已处理
+                        const btnText = btn.textContent.trim();
+                        if (btnText.includes('已沟通')) {
+                            ConfigStore.addProcessedId(jobId);
+                            processedIds.add(jobId);
+                            ConfigStore.incrementSkipped();
+                        }
+                        continue;
+                    }
+
+                    // 12. 提取公司
+                    const company = extractCompany(card);
+
+                    // 13. 构建结果
+                    const result = {
+                        jobId,
+                        title,
+                        company,
+                        salary: salaryText,
+                        city,
+                        education,
+                        jobType,
+                        tags,
+                        button: btn,
+                        cardElement: card,
+                    };
+
+                    // 调试模式：高亮匹配的卡片
+                    if (config.debugMode) {
+                        card.style.outline = '2px dashed #409eff';
+                        card.style.outlineOffset = '2px';
+                        card.dataset.bossMatched = 'true';
+                    }
+
+                    results.push(result);
+                } catch (err) {
+                    Logger.log(`扫描卡片异常: ${err.message}`, 'error');
+                }
+            }
+
+            if (results.length > 0) {
+                Logger.log(`扫描结果: 发现 ${results.length} 个匹配职位`, 'success');
+            }
+
+            return results;
+        }
+
+        // ---- 切换到调试模式 ----
+        function highlightAllCards() {
+            const sel = getCardSelector();
+            if (!sel) return;
+            const cards = document.querySelectorAll(sel);
+            cards.forEach(c => {
+                if (c.dataset.bossMatched !== 'true') {
+                    c.style.outline = '1px dotted #ddd';
+                }
+            });
+        }
+
+        return {
+            scan,
+            discoverCardSelector,
+            getCardSelector,
+            extractJobId,
+            extractJobTitle,
+            extractCompany,
+            extractSalaryText,
+            extractCity,
+            extractEducation,
+            extractJobType,
+            findContactButton,
+            isButtonClickable,
+            parseSalary,
+            CONTACT_BTN_TEXTS,
+            SKIP_BTN_TEXTS,
+            highlightAllCards,
+        };
+    })();
+
     // 启动标志，防止重复初始化
     let initialized = false;
 
@@ -1282,8 +1723,10 @@
         // 初始化 UI 面板
         UIPanel.init();
 
+        // 执行初步扫描以发现选择器
+        JobScanner.discoverCardSelector();
+
         // 后续组件将在此处初始化
-        // JobScanner.init();
         // AntiDetection.init();
         // Scheduler.init();
         // initObserver();
