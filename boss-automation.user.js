@@ -2197,7 +2197,7 @@
 
             // 调试模式：只标记，不实际点击
             if (config.debugMode) {
-                Logger.log('🔍 [调试] 跳过: ' + job.title + ' - ' + (job.company || '?') + ' (' + (job.salary || '?') + ')', 'warn');
+                Logger.log('🔍 [调试] 跳过: ' + job.title + ' - ' + (job.company || '?'), 'warn');
                 ConfigStore.addProcessedId(job.jobId);
                 UIPanel.updateStats(ConfigStore.getStats());
                 queue.shift();
@@ -2205,37 +2205,64 @@
                 return;
             }
 
-            // 步骤1: 点击卡片选中职位（触发右侧面板更新）
-            // BOSS用React事件委托，需要mousedown→mouseup→click完整序列
-            // 且目标必须是卡片内的可交互子元素（a链接或标题），不能是外层div
-            Logger.log('点击卡片: ' + job.title);
-            var clickTarget = job.cardElement.querySelector('a[href*="job_detail"]')
-                          || job.cardElement.querySelector('a')
-                          || job.cardElement.querySelector('.job-title')
-                          || job.cardElement;
-            var rect = clickTarget.getBoundingClientRect();
-            var cx = rect.left + rect.width / 2;
-            var cy = rect.top + rect.height / 2;
+            // 步骤1: 从DOM实时查找卡片（不用缓存的cardElement，BOSS可能虚拟滚动重渲染）
+            var jobId = job.jobId;
+            var card = document.querySelector('.job-card-wrap[data-lid="' + jobId + '"]')
+                    || document.querySelector('[data-lid="' + jobId + '"]')
+                    || (document.contains(job.cardElement) ? job.cardElement : null);
 
-            try {
-                // 完整的事件序列：让React合成事件系统捕获
-                clickTarget.dispatchEvent(new MouseEvent('mousedown', {
-                    view: window, bubbles: true, cancelable: true,
-                    clientX: cx, clientY: cy, button: 0,
-                }));
-                clickTarget.dispatchEvent(new MouseEvent('mouseup', {
-                    view: window, bubbles: true, cancelable: true,
-                    clientX: cx, clientY: cy, button: 0,
-                }));
-                clickTarget.dispatchEvent(new MouseEvent('click', {
-                    view: window, bubbles: true, cancelable: true,
-                    clientX: cx, clientY: cy, button: 0,
-                }));
-                // 原生click作为兜底
-                clickTarget.click();
-            } catch(e) {
-                Logger.log('点击卡片失败: ' + e.message, 'error');
+            if (!card) {
+                Logger.log('卡片已不在DOM中，跳过: ' + job.title, 'warn');
+                ConfigStore.incrementErrors();
+                UIPanel.updateStats(ConfigStore.getStats());
+                queue.shift();
+                timerId = setTimeout(processNext, 2000);
+                return;
             }
+
+            // 高亮给用户看（调试用）
+            card.style.outline = '3px solid #e6a23c';
+            card.style.outlineOffset = '2px';
+            setTimeout(function() { card.style.outline = ''; card.style.outlineOffset = ''; }, 2000);
+
+            Logger.log('点击卡片: ' + job.title);
+
+            // BOSS React: 需要找到真正绑定事件的元素
+            // 尝试1: 找卡片内所有a标签，逐一触发
+            var links = card.querySelectorAll('a');
+            for (var li = 0; li < links.length; li++) {
+                try { links[li].click(); } catch(e) {}
+            }
+
+            // 尝试2: 对整个卡片派发完整鼠标事件序列（带坐标）
+            var r = card.getBoundingClientRect();
+            var midX = r.left + r.width / 2;
+            var midY = r.top + r.height / 2;
+            try {
+                card.dispatchEvent(new PointerEvent('pointerdown', {
+                    bubbles: true, cancelable: true,
+                    clientX: midX, clientY: midY, pointerId: 1, pointerType: 'mouse', isPrimary: true,
+                }));
+                card.dispatchEvent(new PointerEvent('pointerup', {
+                    bubbles: true, cancelable: true,
+                    clientX: midX, clientY: midY, pointerId: 1, pointerType: 'mouse', isPrimary: true,
+                }));
+                card.dispatchEvent(new MouseEvent('mousedown', {
+                    bubbles: true, cancelable: true,
+                    clientX: midX, clientY: midY, button: 0,
+                }));
+                card.dispatchEvent(new MouseEvent('mouseup', {
+                    bubbles: true, cancelable: true,
+                    clientX: midX, clientY: midY, button: 0,
+                }));
+                card.dispatchEvent(new MouseEvent('click', {
+                    bubbles: true, cancelable: true,
+                    clientX: midX, clientY: midY, button: 0,
+                }));
+            } catch(e) {}
+
+            // 尝试3: 原生click兜底
+            try { card.click(); } catch(e) {}
 
             // 步骤2: 等待右侧面板渲染，然后找"立即沟通"按钮
             var waitTime = 800 + Math.random() * 700; // 0.8-1.5秒等待
