@@ -1470,28 +1470,60 @@
             return '';
         }
 
-        // ---- 查找沟通按钮 ----
+        // ---- 查找沟通按钮（扩展搜索：card → parent → sibling → 全局） ----
         function findContactButton(cardEl) {
-            // 优先在 .job-card-footer 内查找
+            // 搜索区域列表：按优先级依次尝试
+            const searchZones = [];
+
+            // 1) card 内部的 .job-card-footer
             const footer = cardEl.querySelector('.job-card-footer');
-            const searchRoot = footer || cardEl;
-            const allBtns = searchRoot.querySelectorAll('a, button, [role="button"], span[class*="btn"]');
-            // 精确匹配
-            for (const el of allBtns) {
-                const text = el.textContent.trim();
-                if (CONTACT_BTN_TEXTS.some(t => text === t)) return el;
+            if (footer) searchZones.push({ el: footer, label: 'card-footer' });
+
+            // 2) card 本身
+            searchZones.push({ el: cardEl, label: 'card' });
+
+            // 3) card 的父元素（可能 .job-card-wrap 只是内层）
+            const parent = cardEl.parentElement;
+            if (parent && parent !== document.body) {
+                searchZones.push({ el: parent, label: 'parent' });
             }
-            // 宽松匹配整个卡片
-            const allEl = cardEl.querySelectorAll('a, button, [role="button"], span[class*="btn"]');
-            for (const el of allEl) {
-                const text = el.textContent.trim();
-                if (CONTACT_BTN_TEXTS.some(t => text.startsWith(t) || text === t)) return el;
+
+            // 4) card 的相邻兄弟元素（footer 可能在 card 外面）
+            let sibling = cardEl.nextElementSibling;
+            if (sibling) {
+                searchZones.push({ el: sibling, label: 'nextSibling' });
             }
-            // 包含"沟通"且非跳过状态
-            for (const el of allEl) {
-                const text = el.textContent.trim();
-                if (text.includes('沟通') && !SKIP_BTN_TEXTS.some(t => text.includes(t))) return el;
+
+            // 在每个搜索区域中查找可点击元素
+            const CLICKABLE_SEL = 'a, button, [role="button"], span[class*="btn"], div[class*="btn"], div[class*="op"], span[class*="op"], div[onclick]';
+
+            for (const zone of searchZones) {
+                const els = zone.el.querySelectorAll(CLICKABLE_SEL);
+                // 也检查自身
+                const allEls = zone.el.matches ? [zone.el] : [];
+                allEls.push(...els);
+
+                for (const el of allEls) {
+                    const text = (el.textContent || '').trim();
+                    if (!text) continue;
+
+                    // 精确匹配
+                    if (CONTACT_BTN_TEXTS.some(t => text === t)) return el;
+                }
+                for (const el of allEls) {
+                    const text = (el.textContent || '').trim();
+                    if (!text) continue;
+                    // 前缀/包含匹配
+                    if (CONTACT_BTN_TEXTS.some(t => text.startsWith(t))) return el;
+                }
+                for (const el of allEls) {
+                    const text = (el.textContent || '').trim();
+                    if (!text) continue;
+                    // 包含"沟通"
+                    if (text.includes('沟通') && !SKIP_BTN_TEXTS.some(t => text.includes(t))) return el;
+                }
             }
+
             return null;
         }
 
@@ -1713,14 +1745,25 @@
                     if (!btn) {
                         diag.noButton++;
                         if (diag.sampleNoButton.length < 5) {
-                            // 收集卡片内的所有按钮文本
-                            const allBtns = card.querySelectorAll('a, button, span, div');
-                            const btnTexts = [];
-                            allBtns.forEach(function(b) {
+                            // 收集卡片内+父级的按钮文本
+                            var btnTexts = [];
+                            card.querySelectorAll('a, button, span, div').forEach(function(b) {
                                 var t = b.textContent.trim();
                                 if (t.length > 0 && t.length < 20) btnTexts.push(t);
                             });
-                            diag.sampleNoButton.push(title + ' [按钮文本:' + btnTexts.slice(0,5).join('|') + ']');
+                            // 也检查父级
+                            var p = card.parentElement;
+                            if (p) {
+                                var pTexts = [];
+                                p.querySelectorAll('a, button, span[class*="btn"], div[class*="btn"], div[class*="op"]').forEach(function(b) {
+                                    var t = b.textContent.trim();
+                                    if (t.length > 0 && t.length < 20) pTexts.push(t);
+                                });
+                                if (pTexts.length > 0) btnTexts.push('PARENT:' + pTexts.slice(0,5).join('|'));
+                            }
+                            // 检查 .job-card-footer 是否在card内
+                            var hasFooter = !!card.querySelector('.job-card-footer');
+                            diag.sampleNoButton.push(title + ' [footer:' + hasFooter + ' 文本:' + btnTexts.slice(0,8).join('|') + ']');
                         }
                         continue;
                     }
