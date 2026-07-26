@@ -519,17 +519,19 @@
                 .range-group {
                     display: flex;
                     align-items: center;
-                    gap: 8px;
+                    gap: 6px;
                 }
                 .range-group input[type="range"] {
                     flex: 1;
                     accent-color: var(--primary);
                 }
-                .range-val {
-                    font-size: 12px;
-                    color: var(--text-secondary);
-                    min-width: 28px;
-                    text-align: center;
+                .range-group input[type="number"] {
+                    -moz-appearance: textfield;
+                }
+                .range-group input[type="number"]::-webkit-inner-spin-button,
+                .range-group input[type="number"]::-webkit-outer-spin-button {
+                    -webkit-appearance: none;
+                    margin: 0;
                 }
 
                 /* 标签 */
@@ -744,14 +746,16 @@
                     <div class="section">
                         <div class="section-title">⏱ 延迟范围</div>
                         <div class="range-group">
-                            <span style="font-size:12px;color:var(--text-secondary);">最小</span>
+                            <span style="font-size:12px;color:var(--text-secondary);width:30px;">最小</span>
                             <input type="range" id="range-min" min="1" max="30" value="${config.minDelaySec}">
-                            <span class="range-val" id="val-min">${config.minDelaySec}s</span>
+                            <input type="number" id="input-min" value="${config.minDelaySec}" min="1" max="30" style="width:50px;text-align:center;">
+                            <span style="font-size:12px;color:var(--text-secondary);">s</span>
                         </div>
                         <div class="range-group">
-                            <span style="font-size:12px;color:var(--text-secondary);">最大</span>
+                            <span style="font-size:12px;color:var(--text-secondary);width:30px;">最大</span>
                             <input type="range" id="range-max" min="2" max="60" value="${config.maxDelaySec}">
-                            <span class="range-val" id="val-max">${config.maxDelaySec}s</span>
+                            <input type="number" id="input-max" value="${config.maxDelaySec}" min="2" max="60" style="width:50px;text-align:center;">
+                            <span style="font-size:12px;color:var(--text-secondary);">s</span>
                         </div>
                     </div>
 
@@ -880,8 +884,8 @@
                 exKwTags: s.getElementById('exkw-tags'),
                 rangeMin: s.getElementById('range-min'),
                 rangeMax: s.getElementById('range-max'),
-                valMin: s.getElementById('val-min'),
-                valMax: s.getElementById('val-max'),
+                inputMin: s.getElementById('input-min'),
+                inputMax: s.getElementById('input-max'),
                 inputDailyLimit: s.getElementById('input-daily-limit'),
                 inputSalaryMin: s.getElementById('input-salary-min'),
                 inputSalaryMax: s.getElementById('input-salary-max'),
@@ -1026,30 +1030,48 @@
                 }
             });
 
-            // 延迟滑块
-            dom.rangeMin.addEventListener('input', () => {
-                const v = parseInt(dom.rangeMin.value);
-                dom.valMin.textContent = v + 's';
-                if (v >= parseInt(dom.rangeMax.value)) {
-                    dom.rangeMax.value = v + 1;
-                    dom.valMax.textContent = (v + 1) + 's';
+            // 延迟滑块 + 数值输入同步
+            function syncRangeToInput() {
+                dom.inputMin.value = dom.rangeMin.value;
+                dom.inputMax.value = dom.rangeMax.value;
+            }
+            function updateDelayConfig() {
+                var minV = parseInt(dom.rangeMin.value);
+                var maxV = parseInt(dom.rangeMax.value);
+                if (minV >= maxV) {
+                    maxV = minV + 1;
+                    dom.rangeMax.value = maxV;
+                    dom.inputMax.value = maxV;
                 }
-                const config = ConfigStore.load();
-                config.minDelaySec = v;
-                config.maxDelaySec = parseInt(dom.rangeMax.value);
+                if (maxV <= minV) {
+                    minV = Math.max(1, maxV - 1);
+                    dom.rangeMin.value = minV;
+                    dom.inputMin.value = minV;
+                }
+                var config = ConfigStore.load();
+                config.minDelaySec = minV;
+                config.maxDelaySec = maxV;
                 debouncedSave(config);
+            }
+            dom.rangeMin.addEventListener('input', function() {
+                dom.inputMin.value = dom.rangeMin.value;
+                updateDelayConfig();
             });
-            dom.rangeMax.addEventListener('input', () => {
-                const v = parseInt(dom.rangeMax.value);
-                dom.valMax.textContent = v + 's';
-                if (v <= parseInt(dom.rangeMin.value)) {
-                    dom.rangeMin.value = Math.max(1, v - 1);
-                    dom.valMin.textContent = Math.max(1, v - 1) + 's';
-                }
-                const config = ConfigStore.load();
-                config.maxDelaySec = v;
-                config.minDelaySec = parseInt(dom.rangeMin.value);
-                debouncedSave(config);
+            dom.rangeMax.addEventListener('input', function() {
+                dom.inputMax.value = dom.rangeMax.value;
+                updateDelayConfig();
+            });
+            dom.inputMin.addEventListener('change', function() {
+                var v = Math.max(1, Math.min(30, parseInt(dom.inputMin.value) || 3));
+                dom.inputMin.value = v;
+                dom.rangeMin.value = v;
+                updateDelayConfig();
+            });
+            dom.inputMax.addEventListener('change', function() {
+                var v = Math.max(2, Math.min(60, parseInt(dom.inputMax.value) || 15));
+                dom.inputMax.value = v;
+                dom.rangeMax.value = v;
+                updateDelayConfig();
             });
 
             // 每日上限
@@ -1177,8 +1199,8 @@
         function refreshUI(config) {
             dom.rangeMin.value = config.minDelaySec;
             dom.rangeMax.value = config.maxDelaySec;
-            dom.valMin.textContent = config.minDelaySec + 's';
-            dom.valMax.textContent = config.maxDelaySec + 's';
+            dom.inputMin.value = config.minDelaySec;
+            dom.inputMax.value = config.maxDelaySec;
             dom.inputDailyLimit.value = config.dailyLimit;
             dom.inputSalaryMin.value = config.filterSalaryMin || '';
             dom.inputSalaryMax.value = config.filterSalaryMax || '';
