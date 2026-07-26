@@ -943,19 +943,6 @@
                 Logger.log('面板已关闭。可通过刷新页面重新打开。');
             });
 
-            // — 配置控件变化 → 自动保存 —
-            dom.toggleEnabled.addEventListener('change', () => {
-                const config = ConfigStore.load();
-                config.enabled = dom.toggleEnabled.checked;
-                ConfigStore.save(config);
-                updateStartStopButtons(config);
-                if (config.enabled) {
-                    if (typeof Scheduler !== 'undefined' && Scheduler.start) Scheduler.start();
-                } else {
-                    if (typeof Scheduler !== 'undefined' && Scheduler.stop) Scheduler.stop();
-                }
-            });
-
             // 添加关键词
             function addKeyword(kw) {
                 kw = kw.trim();
