@@ -1765,22 +1765,70 @@
             return true;
         }
 
-        // ---- 模拟滚动 ----
-        function simulateScroll() {
-            const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-            if (maxScroll <= 0) return;
+        // ---- 主动向下滚动（触发BOSS无限加载更多职位） ----
+        // 返回 true 表示还有空间继续滚动，false 表示已到底部
+        function scrollDown() {
+            var current = window.pageYOffset || document.documentElement.scrollTop;
+            var viewHeight = window.innerHeight;
+            var maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+            if (maxScroll <= 0) return false;
 
-            // 随机滚动到页面某处
-            const target = Math.floor(Math.random() * maxScroll);
+            // 每次滚动约 70% 视口高度，保留一点重叠避免漏看
+            var step = viewHeight * 0.7;
+            var target = Math.min(current + step, maxScroll);
+
             window.scrollTo({
                 top: target,
                 behavior: 'smooth',
             });
+
+            // 是否还能继续往下滚（留 50px 容差）
+            return (current + 50) < maxScroll;
+        }
+
+        // 检测页面是否已滚动到底部
+        function isAtBottom() {
+            var scrollTop = window.pageYOffset || document.documentElement.scrollTop;
+            var scrollHeight = document.documentElement.scrollHeight;
+            var clientHeight = window.innerHeight;
+            return (scrollTop + clientHeight) >= (scrollHeight - 80);
+        }
+
+        // 滚动回顶部
+        function scrollToTop() {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        // 查找并点击"加载更多"按钮（部分BOSS页面使用按钮而非自动加载）
+        function clickLoadMore() {
+            var loadBtns = document.querySelectorAll('a, button, span, div');
+            for (var i = 0; i < loadBtns.length; i++) {
+                var t = (loadBtns[i].textContent || '').trim();
+                if (t.indexOf('加载更多') >= 0 || t.indexOf('查看更多') >= 0 || t.indexOf('展开更多') >= 0) {
+                    if (loadBtns[i].offsetWidth > 0 && loadBtns[i].offsetHeight > 0) {
+                        try { loadBtns[i].click(); return true; } catch(e) {}
+                    }
+                }
+            }
+            return false;
+        }
+
+        // 随机浏览式滚动（模拟人类阅读行为，偶尔上下微调）
+        function simulateBrowseScroll() {
+            var current = window.pageYOffset || document.documentElement.scrollTop;
+            var viewHeight = window.innerHeight;
+            var maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+            if (maxScroll <= 0) return;
+
+            // 70% 概率向下微滚，30% 概率向上回看
+            var delta = (Math.random() < 0.7 ? 1 : -1) * viewHeight * (0.2 + Math.random() * 0.5);
+            var target = Math.max(0, Math.min(current + delta, maxScroll));
+            window.scrollTo({ top: target, behavior: 'smooth' });
         }
 
         function startScrollTimer() {
             if (scrollTimer) return;
-            const config = ConfigStore.load();
+            var config = ConfigStore.load();
             if (!config.simulateScroll) return;
 
             function scheduleNext() {
@@ -1789,14 +1837,13 @@
                     return;
                 }
                 if (visibilityPaused) {
-                    // 页面隐藏时跳过本次滚动
                     scrollTimer = setTimeout(scheduleNext, 10000);
                     return;
                 }
-                scrollTimer = setTimeout(() => {
-                    simulateScroll();
+                scrollTimer = setTimeout(function() {
+                    simulateBrowseScroll();
                     scheduleNext();
-                }, 30000 + Math.random() * 60000); // 30-90 秒随机
+                }, 40000 + Math.random() * 80000); // 40-120 秒随机
             }
 
             scheduleNext();
@@ -1830,7 +1877,11 @@
             randomDelay,
             getRandomDelayFromConfig,
             simulateHumanClick,
-            simulateScroll,
+            scrollDown,
+            isAtBottom,
+            scrollToTop,
+            clickLoadMore,
+            simulateBrowseScroll,
             startScrollTimer,
             stopScrollTimer,
             initVisibilityListener,
@@ -1849,6 +1900,7 @@
         let running = false;
         let timerId = null;
         let lastRefreshTime = 0;  // 上次扫描时间戳（去重）
+        let emptyScanCount = 0;   // 队列连续为空的次数（用于检测是否到底）
 
         // ---- 刷新队列（从 JobScanner 获取新职位） ----
         function refreshQueue() {
@@ -1929,6 +1981,7 @@
 
             try { startAutoScan(); } catch(e) { Logger.log('startAutoScan异常: ' + e.message, 'error'); }
             try { PopupHandler.startAutoCheck(); } catch(e) { Logger.log('startAutoCheck异常: ' + e.message, 'error'); }
+            try { AntiDetection.startScrollTimer(); } catch(e) { Logger.log('startScrollTimer异常: ' + e.message, 'error'); }
             try { forceRefresh(); } catch(e) { Logger.log('forceRefresh异常: ' + e.message, 'error'); }
             try { processNext(); } catch(e) { Logger.log('processNext异常: ' + e.message, 'error'); }
         }
@@ -1939,6 +1992,7 @@
             if (timerId) { clearTimeout(timerId); timerId = null; }
             stopAutoScan();
             PopupHandler.stopAutoCheck();
+            AntiDetection.stopScrollTimer();
             Logger.log('⏸ 调度器已停止', 'warn');
         }
 
@@ -2000,10 +2054,45 @@
             }
 
             if (queue.length === 0) {
-                // 队列空时静默等待（定时扫描会自动填充）
-                timerId = setTimeout(processNext, 2000);
+                emptyScanCount++;
+                if (config.simulateScroll) {
+                    // 先尝试点击"加载更多"按钮
+                    AntiDetection.clickLoadMore();
+
+                    if (AntiDetection.isAtBottom()) {
+                        // 已到底部：回顶重新扫描（间隔 45 秒，等可能有新职位）
+                        if (emptyScanCount === 1) {
+                            Logger.log('已滚动到底部且无匹配职位，45秒后回顶重新扫描');
+                        }
+                        if (emptyScanCount >= 8) {
+                            // 连续 8 次（约 3.5 分钟）到底且无匹配，回顶重来
+                            Logger.log('长时间无新匹配，回顶重新扫描', 'warn');
+                            AntiDetection.scrollToTop();
+                            emptyScanCount = 0;
+                            timerId = setTimeout(processNext, 8000);
+                        } else {
+                            timerId = setTimeout(processNext, 5000);
+                        }
+                    } else {
+                        // 未到底部：主动向下滚动加载更多职位
+                        var canScroll = AntiDetection.scrollDown();
+                        if (canScroll) {
+                            // 滚动后等待 DOM 更新 + BOSS 懒加载
+                            timerId = setTimeout(processNext, 2500);
+                        } else {
+                            // scrollDown 返回 false（刚到底），给一点时间等最后的懒加载
+                            timerId = setTimeout(processNext, 3000);
+                        }
+                    }
+                } else {
+                    // 模拟滚动关闭：静默等待
+                    timerId = setTimeout(processNext, 2000);
+                }
                 return;
             }
+
+            // 队列非空，重置空扫描计数
+            emptyScanCount = 0;
 
             const job = queue[0];
             const delay = AntiDetection.getRandomDelayFromConfig();
