@@ -2023,8 +2023,8 @@
         // ---- 刷新队列（从 JobScanner 获取新职位） ----
         function refreshQueue() {
             var now = Date.now();
-            // 5秒内不重复扫描（startAutoScan 每8秒扫一次，processNext 不再重复扫）
-            if (now - lastRefreshTime < 5000) return;
+            // 2秒内不重复扫描
+            if (now - lastRefreshTime < 2000) return;
             lastRefreshTime = now;
 
             const newJobs = JobScanner.scan();
@@ -2106,8 +2106,7 @@
 
             // 检查页面可见性
             if (!AntiDetection.isVisible()) {
-                Logger.log('页面不可见，等待恢复...');
-                timerId = setTimeout(processNext, 5000);
+                timerId = setTimeout(processNext, 2000);
                 return;
             }
 
@@ -2137,7 +2136,7 @@
 
             if (queue.length === 0) {
                 // 队列空时静默等待（定时扫描会自动填充）
-                timerId = setTimeout(processNext, 5000);
+                timerId = setTimeout(processNext, 2000);
                 return;
             }
 
@@ -2237,7 +2236,7 @@
                     contactBtn.style.outline = '2px solid #67c23a';
                     contactBtn.style.outlineOffset = '2px';
                     queue.shift();
-                    timerId = setTimeout(processNext, 2000 + Math.random() * 3000);
+                    timerId = setTimeout(processNext, 1500 + Math.random() * 2000);
                 } else if (retryCount < 1) {
                     // 没找到，重试一次（可能面板渲染慢）
                     Logger.log('未找到沟通按钮，1秒后重试...', 'warn');
@@ -2371,15 +2370,15 @@
 
     function startAutoScan() {
         if (scanTimer) return;
-        // 每 8 秒扫描一次新出现的职位（首次在8秒后触发，避免与 start() 中的初始扫描重叠）
+        // 每 6 秒扫描一次新出现的职位（首次3秒后触发）
         function tick() {
             if (!ConfigStore.load().enabled) { stopAutoScan(); return; }
             JobScanner.discoverCardSelector();
             Scheduler.refreshQueue();
             PopupHandler.checkAndClosePopups();
-            scanTimer = setTimeout(tick, 8000);
+            scanTimer = setTimeout(tick, 6000);
         }
-        scanTimer = setTimeout(tick, 8000);
+        scanTimer = setTimeout(tick, 3000);
     }
 
     function stopAutoScan() {
@@ -2433,8 +2432,8 @@
             setTimeout(tryInit, 500);
             return;
         }
-        // 等待 8 秒让 BOSS 的安全脚本先执行完毕
-        setTimeout(init, 8000);
+        // 等待 1 秒让 DOM 稳定
+        setTimeout(init, 1000);
     }
 
     // DOM 加载完成后再等 8 秒
