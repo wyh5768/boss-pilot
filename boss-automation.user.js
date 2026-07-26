@@ -2206,7 +2206,7 @@
                 return;
             }
 
-            // 步骤1: 从DOM实时查找卡片（不用缓存的cardElement，BOSS可能虚拟滚动重渲染）
+            // 步骤1: 从DOM实时查找卡片
             var jobId = job.jobId;
             var card = document.querySelector('.job-card-wrap[data-lid="' + jobId + '"]')
                     || document.querySelector('[data-lid="' + jobId + '"]')
@@ -2214,16 +2214,43 @@
 
             if (!card) {
                 Logger.log('卡片已不在DOM中，跳过: ' + job.title, 'warn');
-                ConfigStore.incrementErrors();
-                UIPanel.updateStats(ConfigStore.getStats());
-                queue.shift();
-                timerId = setTimeout(processNext, 2000);
-                return;
+                ConfigStore.incrementErrors(); UIPanel.updateStats(ConfigStore.getStats());
+                queue.shift(); timerId = setTimeout(processNext, 2000); return;
             }
 
-            // 高亮给用户看（调试用）
-            card.style.outline = '3px solid #e6a23c';
-            card.style.outlineOffset = '2px';
+            // === 诊断：输出版本号（仅首次）===
+            if (!executeClick._didDiag) {
+                executeClick._didDiag = true;
+                var diagCard = document.querySelector('.job-card-wrap');
+                if (diagCard) {
+                    // 输出卡片HTML结构用于分析
+                    var html = diagCard.outerHTML.substring(0, 500);
+                    Logger.log('卡片HTML: ' + html);
+                    // 列出所有a标签href
+                    var diagLinks = diagCard.querySelectorAll('a');
+                    var hrefs = [];
+                    for (var dl = 0; dl < Math.min(diagLinks.length, 5); dl++) {
+                        hrefs.push(diagLinks[dl].getAttribute('href') || '(无href)');
+                    }
+                    Logger.log('卡片内a标签: ' + hrefs.join(' | '));
+                    // 列出React/Vue keys
+                    var allKeys = Object.keys(diagCard).filter(function(k) {
+                        return k.startsWith('__') && !k.startsWith('__proto__');
+                    });
+                    Logger.log('卡片特殊属性: ' + (allKeys.length > 0 ? allKeys.join(', ') : '(无)'));
+                    // elementFromPoint 测试
+                    var rr = diagCard.getBoundingClientRect();
+                    var ep = document.elementFromPoint(rr.left + rr.width/2, rr.top + rr.height/2);
+                    if (ep) {
+                        Logger.log('elementFromPoint命中: <' + ep.tagName.toLowerCase()
+                            + (ep.className ? ' class="' + ep.className.toString().substring(0, 40) + '"' : '')
+                            + '> text="' + (ep.textContent || '').substring(0, 30) + '"');
+                    }
+                }
+            }
+
+            // 高亮卡片
+            card.style.outline = '3px solid #e6a23c'; card.style.outlineOffset = '2px';
             setTimeout(function() { card.style.outline = ''; card.style.outlineOffset = ''; }, 2000);
 
             Logger.log('点击卡片: ' + job.title);
