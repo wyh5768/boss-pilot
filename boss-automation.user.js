@@ -295,6 +295,973 @@
         };
     })();
 
+    // ============================================================
+    //  组件 C: UIPanel（配置面板）
+    //  Shadow DOM 浮动面板，包含所有配置控件和实时日志
+    // ============================================================
+
+    const UIPanel = (() => {
+        // 可供城市多选的常用城市列表
+        const COMMON_CITIES = [
+            '北京', '上海', '广州', '深圳', '杭州',
+            '成都', '武汉', '南京', '西安', '苏州',
+        ];
+
+        // 学历选项
+        const EDUCATION_OPTIONS = ['不限', '大专', '本科', '硕士', '博士'];
+
+        // 工作类型选项
+        const JOB_TYPE_OPTIONS = ['全职', '实习'];
+
+        let hostEl = null;          // 宿主元素（挂载到 body）
+        let shadowRoot = null;      // Shadow DOM 根节点
+        let isMinimized = false;
+        let saveTimer = null;       // 防抖保存定时器
+
+        // DOM 引用（在 create() 中填充）
+        let dom = {};
+
+        // ---- 创建面板 ----
+        function create() {
+            // 防止重复创建
+            if (document.getElementById('boss-auto-panel-host')) return;
+
+            const config = ConfigStore.load();
+
+            // 创建宿主元素
+            hostEl = document.createElement('div');
+            hostEl.id = 'boss-auto-panel-host';
+            hostEl.style.cssText = `
+                position: fixed;
+                z-index: 99999;
+                top: ${config.panelPosition.y}px;
+                left: ${config.panelPosition.x}px;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                             "Microsoft YaHei", sans-serif;
+            `;
+            document.body.appendChild(hostEl);
+
+            // 挂载 Shadow DOM
+            shadowRoot = hostEl.attachShadow({ mode: 'open' });
+
+            // 写入样式和 HTML
+            shadowRoot.innerHTML = buildStyles() + buildHTML(config);
+
+            // 缓存 DOM 引用
+            cacheDomRefs();
+
+            // 绑定事件
+            bindEvents();
+
+            // 更新 UI 以反映当前配置
+            refreshUI(config);
+
+            // 注册日志回调
+            Logger.onLog(onLogEntry);
+
+            // 更新统计显示
+            updateStats(ConfigStore.getStats());
+
+            // 处理最小化状态
+            if (config.panelMinimized) {
+                minimize(true); // 静默最小化
+            }
+        }
+
+        // ---- Shadow DOM 样式 ----
+        function buildStyles() {
+            return `
+            <style>
+                :host {
+                    --bg: #ffffff;
+                    --bg-secondary: #f5f7fa;
+                    --text: #303133;
+                    --text-secondary: #909399;
+                    --border: #e4e7ed;
+                    --primary: #409eff;
+                    --primary-hover: #337ecc;
+                    --success: #67c23a;
+                    --danger: #f56c6c;
+                    --warning: #e6a23c;
+                    --radius: 8px;
+                    --shadow: 0 4px 24px rgba(0,0,0,0.12);
+                }
+
+                .panel {
+                    background: var(--bg);
+                    border: 1px solid var(--border);
+                    border-radius: var(--radius);
+                    box-shadow: var(--shadow);
+                    width: 320px;
+                    max-height: 600px;
+                    display: flex;
+                    flex-direction: column;
+                    overflow: hidden;
+                    user-select: none;
+                }
+
+                /* ---- 标题栏 ---- */
+                .header {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    padding: 10px 14px;
+                    background: var(--primary);
+                    color: #fff;
+                    cursor: move;
+                    flex-shrink: 0;
+                    border-radius: var(--radius) var(--radius) 0 0;
+                }
+                .header-title {
+                    font-size: 14px;
+                    font-weight: 600;
+                }
+                .header-btns {
+                    display: flex;
+                    gap: 6px;
+                }
+                .header-btns button {
+                    background: rgba(255,255,255,0.2);
+                    border: none;
+                    color: #fff;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 4px;
+                    cursor: pointer;
+                    font-size: 14px;
+                    line-height: 24px;
+                    text-align: center;
+                    padding: 0;
+                    transition: background 0.2s;
+                }
+                .header-btns button:hover {
+                    background: rgba(255,255,255,0.35);
+                }
+
+                /* ---- 主体内容区（滚动） ---- */
+                .body {
+                    flex: 1;
+                    overflow-y: auto;
+                    padding: 12px 14px;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 12px;
+                }
+                .body::-webkit-scrollbar { width: 4px; }
+                .body::-webkit-scrollbar-thumb { background: #ddd; border-radius: 2px; }
+
+                /* ---- 通用部件 ---- */
+                .section { }
+                .section-title {
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: var(--text-secondary);
+                    margin-bottom: 6px;
+                    text-transform: uppercase;
+                    letter-spacing: 0.5px;
+                }
+
+                label {
+                    font-size: 13px;
+                    color: var(--text);
+                }
+
+                input[type="text"],
+                input[type="number"],
+                select {
+                    border: 1px solid var(--border);
+                    border-radius: 4px;
+                    padding: 4px 8px;
+                    font-size: 13px;
+                    color: var(--text);
+                    outline: none;
+                    width: 100%;
+                    box-sizing: border-box;
+                }
+                input:focus, select:focus {
+                    border-color: var(--primary);
+                }
+
+                /* 开关 */
+                .toggle-row {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                }
+                .switch {
+                    position: relative;
+                    width: 44px;
+                    height: 24px;
+                    flex-shrink: 0;
+                }
+                .switch input { display: none; }
+                .switch .slider {
+                    position: absolute;
+                    inset: 0;
+                    background: #ccc;
+                    border-radius: 12px;
+                    cursor: pointer;
+                    transition: background 0.2s;
+                }
+                .switch .slider::after {
+                    content: '';
+                    position: absolute;
+                    top: 2px; left: 2px;
+                    width: 20px; height: 20px;
+                    background: #fff;
+                    border-radius: 50%;
+                    transition: transform 0.2s;
+                }
+                .switch input:checked + .slider {
+                    background: var(--primary);
+                }
+                .switch input:checked + .slider::after {
+                    transform: translateX(20px);
+                }
+
+                /* 滑块 */
+                .range-group {
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                }
+                .range-group input[type="range"] {
+                    flex: 1;
+                    accent-color: var(--primary);
+                }
+                .range-val {
+                    font-size: 12px;
+                    color: var(--text-secondary);
+                    min-width: 28px;
+                    text-align: center;
+                }
+
+                /* 标签 */
+                .tag-wrap {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: 4px;
+                    margin-top: 4px;
+                }
+                .tag {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 4px;
+                    background: #ecf5ff;
+                    color: var(--primary);
+                    padding: 2px 8px;
+                    border-radius: 12px;
+                    font-size: 12px;
+                }
+                .tag .tag-close {
+                    cursor: pointer;
+                    font-size: 14px;
+                    line-height: 1;
+                    opacity: 0.6;
+                }
+                .tag .tag-close:hover { opacity: 1; }
+
+                /* 复选框组 */
+                .check-group {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: 6px;
+                }
+                .check-item {
+                    display: flex;
+                    align-items: center;
+                    gap: 3px;
+                    font-size: 12px;
+                    color: var(--text);
+                    cursor: pointer;
+                }
+                .check-item input { margin: 0; accent-color: var(--primary); }
+
+                /* 薪资行 */
+                .salary-row {
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                }
+                .salary-row input {
+                    width: 90px;
+                }
+                .salary-row span {
+                    color: var(--text-secondary);
+                    font-size: 13px;
+                }
+
+                /* 按钮 */
+                .btn-row {
+                    display: flex;
+                    gap: 8px;
+                }
+                .btn {
+                    flex: 1;
+                    padding: 8px 0;
+                    border: none;
+                    border-radius: 4px;
+                    font-size: 13px;
+                    cursor: pointer;
+                    font-weight: 500;
+                    transition: opacity 0.2s;
+                }
+                .btn:hover { opacity: 0.85; }
+                .btn-primary { background: var(--primary); color: #fff; }
+                .btn-danger { background: var(--danger); color: #fff; }
+                .btn-warning { background: var(--warning); color: #fff; }
+                .btn-success { background: var(--success); color: #fff; }
+                .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+                /* 统计 */
+                .stats-row {
+                    display: flex;
+                    gap: 8px;
+                    text-align: center;
+                }
+                .stat-item {
+                    flex: 1;
+                    background: var(--bg-secondary);
+                    border-radius: 6px;
+                    padding: 8px 4px;
+                }
+                .stat-num {
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: var(--text);
+                }
+                .stat-label {
+                    font-size: 11px;
+                    color: var(--text-secondary);
+                    margin-top: 2px;
+                }
+
+                /* 日志 */
+                .log-area {
+                    background: #1e1e1e;
+                    color: #ccc;
+                    border-radius: 6px;
+                    padding: 6px 8px;
+                    max-height: 120px;
+                    overflow-y: auto;
+                    font-family: 'Consolas', 'Courier New', monospace;
+                    font-size: 11px;
+                    line-height: 1.5;
+                }
+                .log-area::-webkit-scrollbar { width: 4px; }
+                .log-area::-webkit-scrollbar-thumb { background: #555; border-radius: 2px; }
+                .log-entry { word-break: break-all; }
+                .log-entry.info { color: #9cdcfe; }
+                .log-entry.warn { color: var(--warning); }
+                .log-entry.error { color: var(--danger); }
+                .log-entry.success { color: var(--success); }
+
+                /* 最小化按钮 */
+                .minimized-btn {
+                    display: none;
+                    position: fixed;
+                    z-index: 99998;
+                    bottom: 20px;
+                    right: 20px;
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 50%;
+                    background: var(--primary);
+                    color: #fff;
+                    border: none;
+                    cursor: pointer;
+                    font-size: 20px;
+                    box-shadow: var(--shadow);
+                    transition: transform 0.2s;
+                }
+                .minimized-btn:hover { transform: scale(1.1); }
+                .minimized-btn.visible { display: flex; align-items: center; justify-content: center; }
+            </style>`;
+        }
+
+        // ---- HTML 结构 ----
+        function buildHTML(config) {
+            const kwTags = (config.keywords || []).map(k =>
+                `<span class="tag">${escHtml(k)}<span class="tag-close" data-kw="${escHtml(k)}">&times;</span></span>`
+            ).join('');
+
+            const cityChecks = COMMON_CITIES.map(c =>
+                `<label class="check-item"><input type="checkbox" value="${c}" data-filter="city"
+                    ${config.filterCity.includes(c) ? 'checked' : ''}>${c}</label>`
+            ).join('');
+
+            const eduChecks = EDUCATION_OPTIONS.map(e =>
+                `<label class="check-item"><input type="checkbox" value="${e}" data-filter="education"
+                    ${config.filterEducation.includes(e) ? 'checked' : ''}>${e}</label>`
+            ).join('');
+
+            const jtChecks = JOB_TYPE_OPTIONS.map(j =>
+                `<label class="check-item"><input type="checkbox" value="${j}" data-filter="jobType"
+                    ${config.filterJobType.includes(j) ? 'checked' : ''}>${j}</label>`
+            ).join('');
+
+            return `
+            <div class="panel" id="panel">
+                <!-- 标题栏 -->
+                <div class="header" id="header">
+                    <span class="header-title">BOSS 自动沟通助手</span>
+                    <div class="header-btns">
+                        <button id="btn-min" title="最小化">−</button>
+                        <button id="btn-close" title="关闭面板">×</button>
+                    </div>
+                </div>
+
+                <!-- 主体 -->
+                <div class="body">
+                    <!-- 启用开关 -->
+                    <div class="section">
+                        <div class="toggle-row">
+                            <label>启用自动沟通</label>
+                            <label class="switch">
+                                <input type="checkbox" id="toggle-enabled" ${config.enabled ? 'checked' : ''}>
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- 关键词 -->
+                    <div class="section">
+                        <div class="section-title">🔑 关键词</div>
+                        <div style="display:flex;gap:4px;">
+                            <input type="text" id="input-kw" placeholder="输入关键词后回车..."
+                                   style="flex:1;" maxlength="30">
+                            <button class="btn btn-primary" id="btn-add-kw" style="flex:0;padding:4px 10px;">添加</button>
+                        </div>
+                        <div class="tag-wrap" id="kw-tags">${kwTags || '<span style="color:#999;font-size:12px;">暂无关键词（匹配所有职位）</span>'}</div>
+                    </div>
+
+                    <!-- 延迟设置 -->
+                    <div class="section">
+                        <div class="section-title">⏱ 延迟范围</div>
+                        <div class="range-group">
+                            <span style="font-size:12px;color:var(--text-secondary);">最小</span>
+                            <input type="range" id="range-min" min="1" max="30" value="${config.minDelaySec}">
+                            <span class="range-val" id="val-min">${config.minDelaySec}s</span>
+                        </div>
+                        <div class="range-group">
+                            <span style="font-size:12px;color:var(--text-secondary);">最大</span>
+                            <input type="range" id="range-max" min="2" max="60" value="${config.maxDelaySec}">
+                            <span class="range-val" id="val-max">${config.maxDelaySec}s</span>
+                        </div>
+                    </div>
+
+                    <!-- 每日上限 -->
+                    <div class="section">
+                        <div class="section-title">📊 每日沟通上限</div>
+                        <input type="number" id="input-daily-limit" value="${config.dailyLimit}"
+                               min="1" max="200" style="width:80px;">
+                    </div>
+
+                    <!-- 城市筛选 -->
+                    <div class="section">
+                        <div class="section-title">🏙 城市筛选</div>
+                        <div class="check-group" id="city-checks">${cityChecks}</div>
+                    </div>
+
+                    <!-- 薪资范围 -->
+                    <div class="section">
+                        <div class="section-title">💰 薪资范围（元/月）</div>
+                        <div class="salary-row">
+                            <input type="number" id="input-salary-min" value="${config.filterSalaryMin || ''}"
+                                   placeholder="最低" min="0" step="1000">
+                            <span>—</span>
+                            <input type="number" id="input-salary-max" value="${config.filterSalaryMax || ''}"
+                                   placeholder="最高" min="0" step="1000">
+                        </div>
+                    </div>
+
+                    <!-- 学历 -->
+                    <div class="section">
+                        <div class="section-title">🎓 学历要求</div>
+                        <div class="check-group" id="edu-checks">${eduChecks}</div>
+                    </div>
+
+                    <!-- 工作类型 -->
+                    <div class="section">
+                        <div class="section-title">💼 工作类型</div>
+                        <div class="check-group" id="jt-checks">${jtChecks}</div>
+                    </div>
+
+                    <!-- 滚动模拟 -->
+                    <div class="section">
+                        <div class="toggle-row">
+                            <label>模拟滚动浏览</label>
+                            <label class="switch">
+                                <input type="checkbox" id="toggle-scroll"
+                                    ${config.simulateScroll ? 'checked' : ''}>
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- 调试模式 -->
+                    <div class="section">
+                        <div class="toggle-row">
+                            <label>调试模式</label>
+                            <label class="switch">
+                                <input type="checkbox" id="toggle-debug"
+                                    ${config.debugMode ? 'checked' : ''}>
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- 统计 -->
+                    <div class="section">
+                        <div class="section-title">📈 今日统计</div>
+                        <div class="stats-row">
+                            <div class="stat-item">
+                                <div class="stat-num" id="stat-clicked">0</div>
+                                <div class="stat-label">已沟通</div>
+                            </div>
+                            <div class="stat-item">
+                                <div class="stat-num" id="stat-skipped">0</div>
+                                <div class="stat-label">已跳过</div>
+                            </div>
+                            <div class="stat-item">
+                                <div class="stat-num" id="stat-remain">${config.dailyLimit}</div>
+                                <div class="stat-label">剩余</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 操作按钮 -->
+                    <div class="section">
+                        <div class="btn-row">
+                            <button class="btn btn-success" id="btn-start">▶ 开始</button>
+                            <button class="btn btn-warning" id="btn-stop" disabled>⏸ 停止</button>
+                            <button class="btn btn-danger" id="btn-clear">🗑 清除记录</button>
+                        </div>
+                        <div class="btn-row" style="margin-top:6px;">
+                            <button class="btn" style="background:#909399;color:#fff;flex:1;"
+                                    id="btn-reset-config">↺ 恢复默认配置</button>
+                        </div>
+                    </div>
+
+                    <!-- 日志 -->
+                    <div class="section">
+                        <div class="section-title">📜 日志</div>
+                        <div class="log-area" id="log-area">
+                            <div class="log-entry info">等待初始化...</div>
+                        </div>
+                    </div>
+                </div>
+            </div>`;
+        }
+
+        function escHtml(str) {
+            const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+            return String(str).replace(/[&<>"']/g, c => map[c]);
+        }
+
+        // ---- DOM 引用缓存 ----
+        function cacheDomRefs() {
+            const s = shadowRoot;
+            dom = {
+                panel: s.getElementById('panel'),
+                header: s.getElementById('header'),
+                btnMin: s.getElementById('btn-min'),
+                btnClose: s.getElementById('btn-close'),
+                toggleEnabled: s.getElementById('toggle-enabled'),
+                inputKw: s.getElementById('input-kw'),
+                btnAddKw: s.getElementById('btn-add-kw'),
+                kwTags: s.getElementById('kw-tags'),
+                rangeMin: s.getElementById('range-min'),
+                rangeMax: s.getElementById('range-max'),
+                valMin: s.getElementById('val-min'),
+                valMax: s.getElementById('val-max'),
+                inputDailyLimit: s.getElementById('input-daily-limit'),
+                inputSalaryMin: s.getElementById('input-salary-min'),
+                inputSalaryMax: s.getElementById('input-salary-max'),
+                toggleScroll: s.getElementById('toggle-scroll'),
+                toggleDebug: s.getElementById('toggle-debug'),
+                statClicked: s.getElementById('stat-clicked'),
+                statSkipped: s.getElementById('stat-skipped'),
+                statRemain: s.getElementById('stat-remain'),
+                btnStart: s.getElementById('btn-start'),
+                btnStop: s.getElementById('btn-stop'),
+                btnClear: s.getElementById('btn-clear'),
+                btnResetConfig: s.getElementById('btn-reset-config'),
+                logArea: s.getElementById('log-area'),
+            };
+        }
+
+        // ---- 事件绑定 ----
+        function bindEvents() {
+            // — 标题栏交互 —
+            // 拖拽
+            let dragging = false, dragX = 0, dragY = 0;
+            dom.header.addEventListener('mousedown', e => {
+                if (e.target.tagName === 'BUTTON') return; // 不拦截按钮点击
+                dragging = true;
+                dragX = e.clientX - hostEl.offsetLeft;
+                dragY = e.clientY - hostEl.offsetTop;
+                e.preventDefault();
+            });
+            document.addEventListener('mousemove', e => {
+                if (!dragging) return;
+                const x = Math.max(0, Math.min(e.clientX - dragX, window.innerWidth - hostEl.offsetWidth));
+                const y = Math.max(0, Math.min(e.clientY - dragY, window.innerHeight - 40));
+                hostEl.style.left = x + 'px';
+                hostEl.style.top = y + 'px';
+            });
+            document.addEventListener('mouseup', () => {
+                if (!dragging) return;
+                dragging = false;
+                // 保存面板位置
+                const config = ConfigStore.load();
+                config.panelPosition = {
+                    x: parseInt(hostEl.style.left) || 20,
+                    y: parseInt(hostEl.style.top) || 100,
+                };
+                ConfigStore.save(config);
+            });
+
+            // 最小化
+            dom.btnMin.addEventListener('click', () => minimize(false));
+
+            // 关闭面板
+            dom.btnClose.addEventListener('click', () => {
+                hostEl.style.display = 'none';
+                Logger.log('面板已关闭。可通过刷新页面重新打开。');
+            });
+
+            // — 配置控件变化 → 自动保存 —
+            dom.toggleEnabled.addEventListener('change', () => {
+                const config = ConfigStore.load();
+                config.enabled = dom.toggleEnabled.checked;
+                debouncedSave(config);
+                updateStartStopButtons(config);
+                // 通知外部（后续 Scheduler 会监听此状态）
+                if (config.enabled && config.autoStart) {
+                    Logger.log('已启用自动沟通');
+                }
+            });
+
+            // 添加关键词
+            function addKeyword(kw) {
+                kw = kw.trim();
+                if (!kw) return;
+                const config = ConfigStore.load();
+                if (config.keywords.includes(kw)) {
+                    Logger.log(`关键词 "${kw}" 已存在`, 'warn');
+                    return;
+                }
+                config.keywords.push(kw);
+                ConfigStore.save(config);
+                refreshKeywordTags(config);
+                Logger.log(`已添加关键词: "${kw}"`);
+            }
+            dom.btnAddKw.addEventListener('click', () => {
+                addKeyword(dom.inputKw.value);
+                dom.inputKw.value = '';
+            });
+            dom.inputKw.addEventListener('keydown', e => {
+                if (e.key === 'Enter') {
+                    addKeyword(dom.inputKw.value);
+                    dom.inputKw.value = '';
+                }
+            });
+            // 委托：删除关键词
+            dom.kwTags.addEventListener('click', e => {
+                if (e.target.classList.contains('tag-close')) {
+                    const kw = e.target.dataset.kw;
+                    const config = ConfigStore.load();
+                    config.keywords = config.keywords.filter(k => k !== kw);
+                    ConfigStore.save(config);
+                    refreshKeywordTags(config);
+                    Logger.log(`已移除关键词: "${kw}"`);
+                }
+            });
+
+            // 延迟滑块
+            dom.rangeMin.addEventListener('input', () => {
+                const v = parseInt(dom.rangeMin.value);
+                dom.valMin.textContent = v + 's';
+                if (v >= parseInt(dom.rangeMax.value)) {
+                    dom.rangeMax.value = v + 1;
+                    dom.valMax.textContent = (v + 1) + 's';
+                }
+                const config = ConfigStore.load();
+                config.minDelaySec = v;
+                config.maxDelaySec = parseInt(dom.rangeMax.value);
+                debouncedSave(config);
+            });
+            dom.rangeMax.addEventListener('input', () => {
+                const v = parseInt(dom.rangeMax.value);
+                dom.valMax.textContent = v + 's';
+                if (v <= parseInt(dom.rangeMin.value)) {
+                    dom.rangeMin.value = Math.max(1, v - 1);
+                    dom.valMin.textContent = Math.max(1, v - 1) + 's';
+                }
+                const config = ConfigStore.load();
+                config.maxDelaySec = v;
+                config.minDelaySec = parseInt(dom.rangeMin.value);
+                debouncedSave(config);
+            });
+
+            // 每日上限
+            dom.inputDailyLimit.addEventListener('change', () => {
+                const config = ConfigStore.load();
+                config.dailyLimit = Math.max(1, parseInt(dom.inputDailyLimit.value) || 50);
+                dom.inputDailyLimit.value = config.dailyLimit;
+                debouncedSave(config);
+                updateStats(ConfigStore.getStats());
+            });
+
+            // 薪资范围
+            dom.inputSalaryMin.addEventListener('change', () => {
+                const config = ConfigStore.load();
+                config.filterSalaryMin = parseInt(dom.inputSalaryMin.value) || 0;
+                debouncedSave(config);
+            });
+            dom.inputSalaryMax.addEventListener('change', () => {
+                const config = ConfigStore.load();
+                config.filterSalaryMax = parseInt(dom.inputSalaryMax.value) || 0;
+                debouncedSave(config);
+            });
+
+            // 多选：城市、学历、工作类型
+            shadowRoot.querySelectorAll('[data-filter]').forEach(cb => {
+                cb.addEventListener('change', () => {
+                    const config = ConfigStore.load();
+                    const filterKey = cb.dataset.filter === 'city' ? 'filterCity'
+                        : cb.dataset.filter === 'education' ? 'filterEducation'
+                        : 'filterJobType';
+                    const checked = Array.from(
+                        shadowRoot.querySelectorAll(`[data-filter="${cb.dataset.filter}"]:checked`)
+                    ).map(el => el.value);
+                    config[filterKey] = checked;
+                    debouncedSave(config);
+                });
+            });
+
+            // 滚动模拟
+            dom.toggleScroll.addEventListener('change', () => {
+                const config = ConfigStore.load();
+                config.simulateScroll = dom.toggleScroll.checked;
+                debouncedSave(config);
+            });
+
+            // 调试模式
+            dom.toggleDebug.addEventListener('change', () => {
+                const config = ConfigStore.load();
+                config.debugMode = dom.toggleDebug.checked;
+                debouncedSave(config);
+                Logger.log(config.debugMode ? '调试模式已开启' : '调试模式已关闭');
+            });
+
+            // — 操作按钮 —
+            dom.btnStart.addEventListener('click', () => {
+                const config = ConfigStore.load();
+                config.enabled = true;
+                ConfigStore.save(config);
+                dom.toggleEnabled.checked = true;
+                updateStartStopButtons(config);
+                Logger.log('▶ 开始自动沟通', 'success');
+                // Scheduler.start(); — 后续连接
+                if (typeof Scheduler !== 'undefined' && Scheduler.start) {
+                    Scheduler.start();
+                }
+            });
+
+            dom.btnStop.addEventListener('click', () => {
+                const config = ConfigStore.load();
+                config.enabled = false;
+                ConfigStore.save(config);
+                dom.toggleEnabled.checked = false;
+                updateStartStopButtons(config);
+                Logger.log('⏸ 已停止自动沟通', 'warn');
+                if (typeof Scheduler !== 'undefined' && Scheduler.stop) {
+                    Scheduler.stop();
+                }
+            });
+
+            dom.btnClear.addEventListener('click', () => {
+                if (confirm('确定要清除今日已处理记录和统计吗？此操作不可撤销。')) {
+                    ConfigStore.clearProcessedIds();
+                    ConfigStore.resetStats();
+                    updateStats(ConfigStore.getStats());
+                    Logger.log('已清除今日记录和统计');
+                }
+            });
+
+            dom.btnResetConfig.addEventListener('click', () => {
+                if (confirm('确定要恢复所有配置为默认值吗？')) {
+                    ConfigStore.reset();
+                    const config = ConfigStore.load();
+                    refreshUI(config);
+                    Logger.log('已恢复默认配置');
+                }
+            });
+        }
+
+        // ---- UI 辅助函数 ----
+        function refreshKeywordTags(config) {
+            if (!dom.kwTags) return;
+            if (config.keywords.length === 0) {
+                dom.kwTags.innerHTML = '<span style="color:#999;font-size:12px;">暂无关键词（匹配所有职位）</span>';
+            } else {
+                dom.kwTags.innerHTML = config.keywords.map(k =>
+                    `<span class="tag">${escHtml(k)}<span class="tag-close" data-kw="${escHtml(k)}">&times;</span></span>`
+                ).join('');
+            }
+        }
+
+        function refreshUI(config) {
+            if (!dom.toggleEnabled) return;
+            dom.toggleEnabled.checked = config.enabled;
+            dom.rangeMin.value = config.minDelaySec;
+            dom.rangeMax.value = config.maxDelaySec;
+            dom.valMin.textContent = config.minDelaySec + 's';
+            dom.valMax.textContent = config.maxDelaySec + 's';
+            dom.inputDailyLimit.value = config.dailyLimit;
+            dom.inputSalaryMin.value = config.filterSalaryMin || '';
+            dom.inputSalaryMax.value = config.filterSalaryMax || '';
+            dom.toggleScroll.checked = config.simulateScroll;
+            dom.toggleDebug.checked = config.debugMode;
+            refreshKeywordTags(config);
+            updateStartStopButtons(config);
+
+            // 城市勾选
+            shadowRoot.querySelectorAll('[data-filter="city"]').forEach(cb => {
+                cb.checked = config.filterCity.includes(cb.value);
+            });
+            // 学历勾选
+            shadowRoot.querySelectorAll('[data-filter="education"]').forEach(cb => {
+                cb.checked = config.filterEducation.includes(cb.value);
+            });
+            // 工作类型勾选
+            shadowRoot.querySelectorAll('[data-filter="jobType"]').forEach(cb => {
+                cb.checked = config.filterJobType.includes(cb.value);
+            });
+        }
+
+        function updateStartStopButtons(config) {
+            if (!dom.btnStart || !dom.btnStop) return;
+            if (config.enabled) {
+                dom.btnStart.disabled = true;
+                dom.btnStop.disabled = false;
+            } else {
+                dom.btnStart.disabled = false;
+                dom.btnStop.disabled = true;
+            }
+        }
+
+        function debouncedSave(config) {
+            if (saveTimer) clearTimeout(saveTimer);
+            saveTimer = setTimeout(() => {
+                ConfigStore.save(config);
+                updateStats(ConfigStore.getStats());
+            }, 500);
+        }
+
+        // ---- 面板统计更新 ----
+        function updateStats(stats) {
+            if (!dom.statClicked) return;
+            dom.statClicked.textContent = stats.clicked;
+            dom.statSkipped.textContent = stats.skipped;
+            dom.statRemain.textContent = ConfigStore.getRemainingCount();
+        }
+
+        // ---- 日志回调 ----
+        function onLogEntry(entry) {
+            if (!dom.logArea) return;
+            // 清空初始占位
+            if (dom.logArea.querySelector('.placeholder')) {
+                dom.logArea.innerHTML = '';
+            }
+            const div = document.createElement('div');
+            div.className = `log-entry ${entry.level}`;
+            div.textContent = `[${entry.timestamp}] ${entry.msg}`;
+            dom.logArea.appendChild(div);
+            // 自动滚动到底部
+            dom.logArea.scrollTop = dom.logArea.scrollHeight;
+            // 限制 DOM 中的日志条目数
+            while (dom.logArea.children.length > 100) {
+                dom.logArea.firstChild.remove();
+            }
+        }
+
+        // ---- 最小化 ----
+        let minimizedBtn = null;
+        function minimize(silent) {
+            isMinimized = !isMinimized;
+            if (isMinimized) {
+                dom.panel.style.display = 'none';
+                hostEl.style.width = 'auto';
+                hostEl.style.height = 'auto';
+                // 显示浮动按钮
+                if (!minimizedBtn) {
+                    minimizedBtn = document.createElement('button');
+                    minimizedBtn.className = 'minimized-btn';
+                    minimizedBtn.textContent = '🤖';
+                    minimizedBtn.title = 'BOSS自动沟通助手';
+                    minimizedBtn.addEventListener('click', () => minimize(false));
+                    // 将按钮样式注入到主文档（Shadow DOM 外）
+                    const style = document.createElement('style');
+                    style.textContent = `
+                        .boss-min-btn {
+                            display: flex; align-items: center; justify-content: center;
+                            position: fixed; z-index: 99998; bottom: 20px; right: 20px;
+                            width: 44px; height: 44px; border-radius: 50%;
+                            background: #409eff; color: #fff; border: none;
+                            cursor: pointer; font-size: 20px;
+                            box-shadow: 0 4px 24px rgba(0,0,0,0.12);
+                            transition: transform 0.2s;
+                        }
+                        .boss-min-btn:hover { transform: scale(1.1); }
+                    `;
+                    minimizedBtn.classList.add('boss-min-btn');
+                    document.head.appendChild(style);
+                    document.body.appendChild(minimizedBtn);
+                }
+                minimizedBtn.style.display = 'flex';
+                if (!silent) Logger.log('面板已最小化');
+            } else {
+                dom.panel.style.display = '';
+                if (minimizedBtn) minimizedBtn.style.display = 'none';
+                if (!silent) Logger.log('面板已展开');
+            }
+            // 保存状态
+            const config = ConfigStore.load();
+            config.panelMinimized = isMinimized;
+            ConfigStore.save(config);
+        }
+
+        // ---- 初始化 ----
+        function init() {
+            create();
+            Logger.log('配置面板已就绪');
+        }
+
+        // ---- 销毁 ----
+        function destroy() {
+            if (hostEl && hostEl.parentNode) {
+                hostEl.parentNode.removeChild(hostEl);
+            }
+            if (minimizedBtn && minimizedBtn.parentNode) {
+                minimizedBtn.parentNode.removeChild(minimizedBtn);
+            }
+            hostEl = null;
+            shadowRoot = null;
+            dom = {};
+        }
+
+        return {
+            init,
+            create,
+            updateStats,
+            destroy,
+            isMinimized: () => isMinimized,
+        };
+    })();
+
     // 启动标志，防止重复初始化
     let initialized = false;
 
@@ -312,8 +1279,10 @@
         const config = ConfigStore.load();
         Logger.log(`配置已加载: ${config.keywords.length} 个关键词, 延迟 ${config.minDelaySec}-${config.maxDelaySec} 秒`);
 
+        // 初始化 UI 面板
+        UIPanel.init();
+
         // 后续组件将在此处初始化
-        // UIPanel.init();
         // JobScanner.init();
         // AntiDetection.init();
         // Scheduler.init();
