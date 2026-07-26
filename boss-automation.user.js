@@ -2265,99 +2265,22 @@
 
             Logger.log('点击卡片: ' + job.title);
 
-            // === 策略1：直接调用React/Vue内部处理器（绕过合成事件系统） ===
-            var internalClicked = false;
-            try {
-                // React: __reactFiber$xxx, Vue2: __vue__, Vue3: __vue_app__
-                var reactKey = Object.keys(card).find(function(k) {
-                    return k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$');
-                });
-                var vueKey = Object.keys(card).find(function(k) {
-                    return k === '__vue__' || k.startsWith('__vnode');
-                });
-
-                if (reactKey) {
-                    var fiber = card[reactKey];
-                    var node = fiber;
-                    var depth = 0;
-                    while (node && depth < 20) {
-                        var props = node.memoizedProps || node.pendingProps || {};
-                        if (typeof props.onClick === 'function') {
-                            var rr = card.getBoundingClientRect();
-                            props.onClick({
-                                nativeEvent: new MouseEvent('click', { bubbles: true }),
-                                target: card, currentTarget: card,
-                                clientX: rr.left + rr.width/2, clientY: rr.top + rr.height/2,
-                                preventDefault: function(){}, stopPropagation: function(){},
-                            });
-                            internalClicked = true;
-                            Logger.log('✔ React onClick (depth=' + depth + ')', 'success');
-                            break;
-                        }
-                        node = node.return;
-                        depth++;
-                    }
-                    if (!internalClicked) Logger.log('React fiber存在但无onClick', 'warn');
-                } else if (vueKey) {
-                    // Vue 2/3: __vue__ 或 __vnode
-                    var vm = card[vueKey];
-                    // Vue 3: vnode.props.onClick, Vue 2: vm.$listeners.click
-                    if (vm && vm.props && typeof vm.props.onClick === 'function') {
-                        vm.props.onClick(new MouseEvent('click', { bubbles: true }));
-                        internalClicked = true;
-                        Logger.log('✔ Vue3 onClick', 'success');
-                    } else if (vm && vm.$listeners && typeof vm.$listeners.click === 'function') {
-                        vm.$listeners.click(new MouseEvent('click', { bubbles: true }));
-                        internalClicked = true;
-                        Logger.log('✔ Vue2 $listeners.click', 'success');
-                    } else {
-                        Logger.log('Vue实例存在但无click处理器', 'warn');
-                    }
-                } else {
-                    Logger.log('未找到React/Vue fiber', 'warn');
-                }
-            } catch(e) {
-                Logger.log('Fiber查找异常: ' + e.message, 'error');
+            // 核心策略：点击卡片内的 .job-name 链接（Vue Router 拦截 a 标签实现 SPA 导航）
+            var jobLink = card.querySelector('.job-name')
+                       || card.querySelector('a[href*="job_detail"]')
+                       || card.querySelector('a');
+            if (jobLink) {
+                jobLink.click();
+                Logger.log('已点击链接: ' + (jobLink.getAttribute('href') || '').substring(0, 40));
+            } else {
+                // 兜底：直接跳转到职位详情URL
+                Logger.log('卡片内无链接，跳过: ' + job.title, 'warn');
+                ConfigStore.incrementErrors();
+                UIPanel.updateStats(ConfigStore.getStats());
+                queue.shift();
+                timerId = setTimeout(processNext, 2000);
+                return;
             }
-
-            // === 策略2：找卡片内所有可点击元素，原生click ===
-            try {
-                var links = card.querySelectorAll('a');
-                for (var li = 0; li < links.length; li++) {
-                    try { links[li].click(); } catch(e) {}
-                }
-            } catch(e) {}
-
-            // === 策略3：elementFromPoint + 事件序列 ===
-            var r = card.getBoundingClientRect();
-            var midX = r.left + r.width / 2;
-            var midY = r.top + r.height / 2;
-            card.scrollIntoView({ behavior: 'instant', block: 'nearest' });
-            var realTarget = document.elementFromPoint(midX, midY) || card;
-
-            // 高亮
-            realTarget.style.outline = '3px solid #e6a23c';
-            realTarget.style.outlineOffset = '2px';
-            var _target = realTarget;
-            setTimeout(function() { _target.style.outline = ''; _target.style.outlineOffset = ''; }, 2000);
-
-            try {
-                ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(type) {
-                    var opts = {
-                        bubbles: true, cancelable: true, view: window,
-                        clientX: midX, clientY: midY, button: 0,
-                    };
-                    if (type.startsWith('pointer')) {
-                        opts.pointerId = 1; opts.pointerType = 'mouse'; opts.isPrimary = true;
-                        realTarget.dispatchEvent(new PointerEvent(type, opts));
-                    } else {
-                        realTarget.dispatchEvent(new MouseEvent(type, opts));
-                    }
-                });
-            } catch(e) {}
-
-            // 兜底：card.click()
-            try { card.click(); } catch(e) {}
 
             // 步骤2: 等待右侧面板渲染，然后找"立即沟通"按钮
             var waitTime = 800 + Math.random() * 700; // 0.8-1.5秒等待
