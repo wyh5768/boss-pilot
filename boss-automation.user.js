@@ -1408,9 +1408,26 @@
             return Math.abs(hash).toString(36);
         }
 
+        // ---- 清洗职位名称（去除BOSS自定义字体编码的薪资） ----
+        function cleanTitle(rawTitle) {
+            if (!rawTitle) return '';
+            // 移除 Unicode 私有区字符（U+E000-U+F8FF）及其后续的薪资模式
+            // BOSS使用自定义字体映射这些字符到数字，如 -K → 12-16K
+            var cleaned = rawTitle.replace(/[-]+-[-]+[kK]/g, '');
+            cleaned = cleaned.replace(/[-]+/g, '');
+            // 移除残留的 "·N薪" 模式
+            cleaned = cleaned.replace(/·\d+薪/g, '');
+            // 移除末尾的 -数字K 模式（如 "-16K"）
+            cleaned = cleaned.replace(/-[\d.]+\s*[kK]\S*/g, '');
+            // 移除多余空格
+            cleaned = cleaned.replace(/\s+/g, ' ').trim();
+            return cleaned;
+        }
+
         // ---- 提取职位名称 ----
         function extractJobTitle(cardEl) {
-            return extractText(cardEl, TITLE_SELECTORS);
+            var raw = extractText(cardEl, TITLE_SELECTORS);
+            return cleanTitle(raw);
         }
 
         // ---- 提取公司名称 ----
@@ -1497,7 +1514,17 @@
         }
 
         // ---- 查找沟通按钮（会话前检查：确认页面存在"立即沟通"元素） ----
+        // 缓存：同一轮 scan() 中复用全局扫描结果
+        var _cachedContactBtn = null;
+        var _cachedContactBtnTime = 0;
+
         function findContactButton(cardEl) {
+            // 缓存有效期 1 秒（同一轮 scan 中的多次调用共享）
+            var now = Date.now();
+            if (_cachedContactBtn !== null && (now - _cachedContactBtnTime) < 1000) {
+                return _cachedContactBtn;
+            }
+
             // "立即沟通"在右侧详情面板中，点击左侧卡片后会出现
             // 此处仅做存在性检查，实际点击由 Scheduler.executeClick 处理
             var allEls = document.querySelectorAll('a, button, span, div');
@@ -1506,15 +1533,25 @@
                 var text = (el.textContent || '').trim();
                 if (text === '立即沟通' || text === '沟通' || text === '继续沟通') {
                     var rect = el.getBoundingClientRect();
-                    if (rect.width > 0 && rect.height > 0) return el;
+                    if (rect.width > 0 && rect.height > 0) {
+                        _cachedContactBtn = el;
+                        _cachedContactBtnTime = now;
+                        return el;
+                    }
                 }
             }
             // 如果找不到可见的，也接受不可见的（可能在详情面板中尚未渲染）
             for (var j = 0; j < allEls.length; j++) {
                 var el2 = allEls[j];
                 var text2 = (el2.textContent || '').trim();
-                if (text2 === '立即沟通' || text2 === '沟通') return el2;
+                if (text2 === '立即沟通' || text2 === '沟通') {
+                    _cachedContactBtn = el2;
+                    _cachedContactBtnTime = now;
+                    return el2;
+                }
             }
+            _cachedContactBtn = null;
+            _cachedContactBtnTime = now;
             return null;
         }
 
@@ -1807,45 +1844,45 @@
             }
 
             // ---- 输出诊断报告 ----
-            Logger.log('--- 扫描诊断 [' + sel + '] ---');
-            Logger.log('卡片总数: ' + diag.total
-                + ' | 无ID: ' + diag.noJobId
-                + ' | 已处理: ' + diag.alreadyProcessed
-                + ' | 无标题: ' + diag.noTitle);
-            Logger.log('关键词不匹配: ' + diag.kwNoMatch
-                + ' | 城市不匹配: ' + diag.cityNoMatch
-                + ' | 学历不匹配: ' + diag.eduNoMatch
-                + ' | 类型不匹配: ' + diag.jtNoMatch
-                + ' | 薪资不匹配: ' + diag.salaryNoMatch);
-            Logger.log('无沟通按钮: ' + diag.noButton
-                + ' | 按钮不可点击: ' + diag.btnNotClickable
-                + ' | 匹配成功: ' + diag.matched
-                + ' | 异常: ' + diag.errors);
+            // 用摘要缓存：只有数据变化或调试模式时才输出详细报告
+            var diagKey = diag.total + '|' + diag.matched + '|' + diag.noButton + '|' + diag.alreadyProcessed + '|' + diag.errors;
+            var showDetail = config.debugMode || (diagKey !== scan._lastDiagKey);
 
-            // 输出样本信息
-            if (diag.sampleNoJobId.length > 0) {
-                Logger.log('⚠ 无ID样本(前3): ' + diag.sampleNoJobId.join(' | '), 'warn');
-            }
-            if (diag.sampleNoTitle.length > 0) {
-                Logger.log('⚠ 无标题样本: ' + diag.sampleNoTitle.join(' | '), 'warn');
-            }
-            if (diag.sampleKwNoMatch.length > 0) {
-                Logger.log('⚠ 关键词不匹配职位名(前5): ' + diag.sampleKwNoMatch.join(', '), 'warn');
-            }
-            if (diag.sampleNoButton.length > 0) {
-                Logger.log('⚠ 无沟通按钮样本(前5): ' + diag.sampleNoButton.join(' | '), 'warn');
-            }
-            if (diag.sampleBtnTexts.length > 0) {
-                Logger.log('⚠ 按钮不可点击样本: ' + diag.sampleBtnTexts.join(' | '), 'warn');
+            if (showDetail) {
+                Logger.log('--- 扫描 [' + sel + '] '
+                    + diag.total + '卡片 '
+                    + diag.matched + '匹配 '
+                    + diag.alreadyProcessed + '已处理'
+                    + (diag.noButton > 0 ? ' ⚠' + diag.noButton + '无按钮' : '')
+                    + (diag.errors > 0 ? ' ⚠' + diag.errors + '异常' : '')
+                    + ' ---');
+                if (diag.kwNoMatch > 0) {
+                    Logger.log('关键词不匹配: ' + diag.kwNoMatch + ' | 城市: ' + diag.cityNoMatch
+                        + ' | 学历: ' + diag.eduNoMatch + ' | 类型: ' + diag.jtNoMatch
+                        + ' | 薪资: ' + diag.salaryNoMatch);
+                }
+                if (diag.sampleKwNoMatch.length > 0 && config.debugMode) {
+                    Logger.log('不匹配职位名(前5): ' + diag.sampleKwNoMatch.join(', '), 'warn');
+                }
+                if (diag.sampleNoButton.length > 0) {
+                    Logger.log('⚠ 无沟通按钮(前5): ' + diag.sampleNoButton.join(' | '), 'warn');
+                }
+                if (diag.sampleBtnTexts.length > 0) {
+                    Logger.log('⚠ 按钮不可点击: ' + diag.sampleBtnTexts.join(' | '), 'warn');
+                }
+                if (diag.total === 0) {
+                    Logger.log('❌ 选择器 "' + sel + '" 未匹配到任何卡片！DOM可能已变化', 'error');
+                } else if (results.length === 0 && diag.matched === 0) {
+                    Logger.log('❌ 0个匹配 — 请检查过滤条件', 'warn');
+                }
             }
 
-            if (results.length > 0) {
-                Logger.log('✅ 扫描结果: 发现 ' + results.length + ' 个匹配职位', 'success');
-            } else if (diag.total === 0) {
-                Logger.log('❌ 选择器 "' + sel + '" 未匹配到任何卡片！DOM可能已变化', 'error');
-            } else {
-                Logger.log('❌ 0个匹配 — 请检查上方诊断信息确定过滤原因', 'warn');
+            if (results.length > 0 && showDetail) {
+                Logger.log('✅ 队列就绪: ' + results.length + ' 个待沟通职位', 'success');
             }
+
+            // 保存本次摘要用于下次比较
+            scan._lastDiagKey = diagKey;
 
             return results;
         }
@@ -2086,9 +2123,15 @@
         let queue = [];
         let running = false;
         let timerId = null;
+        let lastRefreshTime = 0;  // 上次扫描时间戳（去重）
 
         // ---- 刷新队列（从 JobScanner 获取新职位） ----
         function refreshQueue() {
+            var now = Date.now();
+            // 5秒内不重复扫描（startAutoScan 每8秒扫一次，processNext 不再重复扫）
+            if (now - lastRefreshTime < 5000) return;
+            lastRefreshTime = now;
+
             const newJobs = JobScanner.scan();
             // 去重：过滤掉已在队列中的
             const existingIds = new Set(queue.map(j => j.jobId));
@@ -2102,6 +2145,12 @@
             }
         }
 
+        // 强制立即刷新（忽略防抖，供 start 调用）
+        function forceRefresh() {
+            lastRefreshTime = 0;
+            refreshQueue();
+        }
+
         // ---- 启动 ----
         function start() {
             if (running) return;
@@ -2111,9 +2160,9 @@
                 Logger.log('⚠ 调试模式已开启 — 不会实际点击任何按钮！仅模拟扫描流程', 'warn');
             }
             Logger.log('▶ 调度器已启动', 'success');
-            startAutoScan();           // 启动定时扫描
+            startAutoScan();              // 启动定时扫描（8秒后开始）
             PopupHandler.startAutoCheck(); // 启动弹窗检查
-            refreshQueue();
+            forceRefresh();               // 立即首次扫描填充队列
             processNext();
         }
 
@@ -2316,6 +2365,7 @@
             stop,
             reset,
             refreshQueue,
+            forceRefresh,
             getQueueSize,
         };
     })();
@@ -2426,7 +2476,7 @@
 
     function startAutoScan() {
         if (scanTimer) return;
-        // 每 8 秒扫描一次新出现的职位
+        // 每 8 秒扫描一次新出现的职位（首次在8秒后触发，避免与 start() 中的初始扫描重叠）
         function tick() {
             if (!ConfigStore.load().enabled) { stopAutoScan(); return; }
             JobScanner.discoverCardSelector();
@@ -2434,7 +2484,7 @@
             PopupHandler.checkAndClosePopups();
             scanTimer = setTimeout(tick, 8000);
         }
-        tick();
+        scanTimer = setTimeout(tick, 8000);
     }
 
     function stopAutoScan() {
