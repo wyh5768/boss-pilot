@@ -1415,7 +1415,32 @@
 
         // ---- 提取公司名称 ----
         function extractCompany(cardEl) {
-            return extractText(cardEl, COMPANY_SELECTORS);
+            // 尝试标准公司名选择器
+            var result = extractText(cardEl, COMPANY_SELECTORS);
+            if (result && !/^\d/.test(result) && !/[kK]$/.test(result)) return result;
+
+            // 回退：从 .job-card-footer 的文本中提取（包含公司名+logo链接）
+            var footer = cardEl.querySelector('.job-card-footer');
+            if (footer) {
+                // footer 文本可能包含公司名，过滤掉链接URL等
+                var text = (footer.textContent || '').trim();
+                // 取第一行或第一个有意义的部分
+                var parts = text.split(/[\s\n]+/);
+                for (var i = 0; i < parts.length; i++) {
+                    var p = parts[i].trim();
+                    if (p.length >= 2 && p.length < 30 && !/^(http|www|boss|logo|icon)/i.test(p)) {
+                        return p;
+                    }
+                }
+            }
+
+            // 最后回退：整个卡片文本中找可能的公司名
+            var cardText = (cardEl.textContent || '').replace(/\s+/g, ' ').trim();
+            // 公司名通常在薪资和城市之后
+            var match = cardText.match(/([\d]+[kK]?-[\d]+[kK]?)\s*(.+?)\s*(?:广州|深圳|北京|上海|杭州|成都|武汉|南京|西安|苏州)/);
+            if (match && match[2]) return match[2].trim();
+
+            return '';
         }
 
         // ---- 提取薪资文本 ----
@@ -2122,6 +2147,10 @@
         function start() {
             if (running) return;
             running = true;
+            const config = ConfigStore.load();
+            if (config.debugMode) {
+                Logger.log('⚠ 调试模式已开启 — 不会实际点击任何按钮！仅模拟扫描流程', 'warn');
+            }
             Logger.log('▶ 调度器已启动', 'success');
             startAutoScan();           // 启动定时扫描
             PopupHandler.startAutoCheck(); // 启动弹窗检查
@@ -2276,6 +2305,18 @@
 
         // ---- 执行点击 ----
         function executeClick(job) {
+            const config = ConfigStore.load();
+
+            // 调试模式：只标记，不实际点击
+            if (config.debugMode) {
+                Logger.log('🔍 [调试] 跳过点击: ' + job.title + ' - ' + (job.company || '?') + ' (' + (job.salary || '?') + ')', 'warn');
+                ConfigStore.addProcessedId(job.jobId);
+                UIPanel.updateStats(ConfigStore.getStats());
+                queue.shift();
+                timerId = setTimeout(processNext, 2000);
+                return;
+            }
+
             const success = AntiDetection.simulateHumanClick(job.button);
 
             if (success) {
