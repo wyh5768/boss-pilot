@@ -2237,17 +2237,7 @@
             retryCount = retryCount || 0;
             const config = ConfigStore.load();
 
-            // 调试模式：只标记，不实际点击
-            if (config.debugMode) {
-                Logger.log('🔍 [调试] 跳过: ' + job.title + ' - ' + (job.company || '?'), 'warn');
-                ConfigStore.addProcessedId(job.jobId);
-                UIPanel.updateStats(ConfigStore.getStats());
-                queue.shift();
-                timerId = setTimeout(processNext, 1500);
-                return;
-            }
-
-            // 步骤1: 从DOM实时查找卡片
+            // 步骤1: 从DOM实时查找卡片（调试模式也执行，让右侧面板更新）
             var jobId = job.jobId;
             var card = document.querySelector('.job-card-wrap[data-lid="' + jobId + '"]')
                     || document.querySelector('[data-lid="' + jobId + '"]')
@@ -2303,6 +2293,16 @@
                 }
 
                 if (contactBtn) {
+                    // 调试模式：卡片已点击（面板已更新），但不实际点击沟通
+                    if (config.debugMode) {
+                        Logger.log('🔍 [调试] 跳过沟通: ' + job.title + ' - ' + (job.company || '?'), 'warn');
+                        ConfigStore.addProcessedId(job.jobId);
+                        UIPanel.updateStats(ConfigStore.getStats());
+                        queue.shift();
+                        timerId = setTimeout(processNext, 1500);
+                        return;
+                    }
+
                     // 找到了！点击沟通按钮
                     AntiDetection.simulateHumanClick(contactBtn);
                     Logger.log('已点击沟通: ' + job.title + ' - ' + (job.company || '?') + ' (' + (job.salary || '薪资未显示') + ')', 'success');
