@@ -1761,9 +1761,14 @@
                                 });
                                 if (pTexts.length > 0) btnTexts.push('PARENT:' + pTexts.slice(0,5).join('|'));
                             }
-                            // 检查 .job-card-footer 是否在card内
-                            var hasFooter = !!card.querySelector('.job-card-footer');
-                            diag.sampleNoButton.push(title + ' [footer:' + hasFooter + ' 文本:' + btnTexts.slice(0,8).join('|') + ']');
+                            // 检查 .job-card-footer 是否在card内 + footer内部HTML
+                            var footerEl = card.querySelector('.job-card-footer');
+                            var hasFooter = !!footerEl;
+                            var footerHTML = '';
+                            if (footerEl) {
+                                footerHTML = footerEl.innerHTML.substring(0, 300).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                            }
+                            diag.sampleNoButton.push(title + ' [footer:' + hasFooter + ' footerHTML:' + footerHTML + ']');
                         }
                         continue;
                     }
