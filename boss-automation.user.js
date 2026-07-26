@@ -1897,13 +1897,390 @@
         };
     })();
 
+    // ============================================================
+    //  组件 E: Scheduler（调度器）
+    //  维护职位队列，逐个处理，带随机延迟和重试机制
+    // ============================================================
+
+    const Scheduler = (() => {
+        let queue = [];
+        let running = false;
+        let timerId = null;
+
+        // ---- 刷新队列（从 JobScanner 获取新职位） ----
+        function refreshQueue() {
+            const newJobs = JobScanner.scan();
+            // 去重：过滤掉已在队列中的
+            const existingIds = new Set(queue.map(j => j.jobId));
+            const freshJobs = newJobs.filter(j => !existingIds.has(j.jobId));
+
+            if (freshJobs.length > 0) {
+                queue.push(...freshJobs);
+                Logger.log(`队列更新: +${freshJobs.length} 个职位, 总数: ${queue.length}`);
+            } else if (running && queue.length === 0) {
+                // 静默
+            }
+        }
+
+        // ---- 启动 ----
+        function start() {
+            if (running) return;
+            running = true;
+            Logger.log('▶ 调度器已启动', 'success');
+            refreshQueue();
+            processNext();
+        }
+
+        // ---- 停止 ----
+        function stop() {
+            running = false;
+            if (timerId) {
+                clearTimeout(timerId);
+                timerId = null;
+            }
+            Logger.log('⏸ 调度器已停止', 'warn');
+        }
+
+        // ---- 重置 ----
+        function reset() {
+            stop();
+            queue = [];
+        }
+
+        // ---- 获取队列大小 ----
+        function getQueueSize() {
+            return queue.length;
+        }
+
+        // ---- 处理下一个职位 ----
+        function processNext() {
+            if (!running) return;
+
+            const config = ConfigStore.load();
+
+            // 检查每日上限
+            const stats = ConfigStore.getStats();
+            if (stats.clicked >= config.dailyLimit) {
+                Logger.log(`已达到每日沟通上限 (${config.dailyLimit})，自动停止`, 'warn');
+                stop();
+                // 更新 UI
+                config.enabled = false;
+                ConfigStore.save(config);
+                setTimeout(() => {
+                    // 通过 DOM 更新 toggle
+                    const toggle = document.querySelector('#boss-auto-panel-host')
+                        ?.shadowRoot?.getElementById('toggle-enabled');
+                    if (toggle) toggle.checked = false;
+                }, 100);
+                return;
+            }
+
+            // 检查页面可见性
+            if (!AntiDetection.isVisible()) {
+                Logger.log('页面不可见，等待恢复...');
+                timerId = setTimeout(processNext, 5000);
+                return;
+            }
+
+            // 刷新队列获取最新职位
+            refreshQueue();
+
+            // 清理无效队列项（按钮已脱离 DOM / 已处理）
+            const processedIds = ConfigStore.getProcessedIds();
+            while (queue.length > 0) {
+                const candidate = queue[0];
+
+                // 检查是否已处理
+                if (processedIds.ids.includes(candidate.jobId)) {
+                    queue.shift();
+                    continue;
+                }
+
+                // 检查按钮是否还在 DOM 中
+                if (!candidate.button || !document.contains(candidate.button)) {
+                    queue.shift();
+                    continue;
+                }
+
+                // 检查按钮状态是否仍可点击
+                if (!JobScanner.isButtonClickable(candidate.button)) {
+                    const btnText = candidate.button.textContent.trim();
+                    if (btnText.includes('已沟通')) {
+                        ConfigStore.addProcessedId(candidate.jobId);
+                        ConfigStore.incrementSkipped();
+                        UIPanel.updateStats(ConfigStore.getStats());
+                    }
+                    queue.shift();
+                    continue;
+                }
+
+                // 找到有效职位
+                break;
+            }
+
+            if (queue.length === 0) {
+                Logger.log('队列为空，5秒后重试扫描...');
+                timerId = setTimeout(processNext, 5000);
+                return;
+            }
+
+            const job = queue[0];
+            const delay = AntiDetection.getRandomDelayFromConfig();
+            const delaySec = (delay / 1000).toFixed(1);
+
+            Logger.log(`等待 ${delaySec} 秒 → ${job.title} @ ${job.company}`);
+
+            timerId = setTimeout(() => {
+                if (!running) return;
+
+                try {
+                    // 最后一次检查按钮状态
+                    if (!document.contains(job.button)) {
+                        Logger.log(`按钮已脱离DOM，跳过: ${job.title}`, 'warn');
+                        queue.shift();
+                        timerId = setTimeout(processNext, 1000);
+                        return;
+                    }
+
+                    if (!JobScanner.isButtonClickable(job.button)) {
+                        const btnText = job.button.textContent.trim();
+                        Logger.log(`按钮状态已变化 (${btnText})，跳过: ${job.title}`, 'warn');
+                        if (btnText.includes('已沟通')) {
+                            ConfigStore.addProcessedId(job.jobId);
+                            ConfigStore.incrementSkipped();
+                        }
+                        queue.shift();
+                        timerId = setTimeout(processNext, 1000);
+                        return;
+                    }
+
+                    // 先滚动到目标位置
+                    if (config.simulateScroll) {
+                        job.cardElement.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'center',
+                        });
+                    }
+
+                    // 滚动后短暂等待，然后点击
+                    setTimeout(() => {
+                        if (!running) return;
+                        executeClick(job);
+                    }, 600 + Math.random() * 800);
+
+                } catch (err) {
+                    Logger.log(`处理异常: ${err.message}`, 'error');
+                    ConfigStore.incrementErrors();
+                    queue.shift();
+                    timerId = setTimeout(processNext, 2000);
+                }
+            }, delay);
+        }
+
+        // ---- 执行点击 ----
+        function executeClick(job) {
+            const success = AntiDetection.simulateHumanClick(job.button);
+
+            if (success) {
+                Logger.log(`已点击沟通: ${job.title} - ${job.company} (${job.salary || '薪资未显示'})`, 'success');
+
+                // 标记已处理
+                ConfigStore.addProcessedId(job.jobId);
+                ConfigStore.incrementClicked();
+                UIPanel.updateStats(ConfigStore.getStats());
+
+                // 高亮已点击
+                job.button.style.outline = '2px solid #67c23a';
+                job.button.style.outlineOffset = '2px';
+            }
+
+            // 从队列移除
+            queue.shift();
+
+            // 点击后延迟一段时间再处理下一个
+            const postDelay = 2000 + Math.random() * 3000;
+            timerId = setTimeout(processNext, postDelay);
+        }
+
+        return {
+            start,
+            stop,
+            reset,
+            refreshQueue,
+            getQueueSize,
+        };
+    })();
+
+    // ============================================================
+    //  弹窗自动关闭处理
+    //  监听沟通后可能弹出的对话框并自动关闭
+    // ============================================================
+
+    const PopupHandler = (() => {
+        let popupObserver = null;
+
+        // 常见弹窗选择器
+        const POPUP_SELECTORS = [
+            // 简历完善弹窗
+            '.dialog-resume',
+            '.resume-dialog',
+            '[class*="resume-dialog"]',
+            // 通用弹窗
+            '.boss-dialog',
+            '.van-dialog',
+            '.modal',
+            '[class*="dialog"]',
+            '[class*="modal"]',
+            // 登录弹窗
+            '.login-modal',
+            '.dialog-login',
+            // 沟通弹窗（这是正常结果，不需要关闭）
+            // '.chat-dialog' — 注意不要关闭沟通窗口！
+        ];
+
+        // 应自动关闭的弹窗关键词
+        const AUTO_CLOSE_KEYWORDS = [
+            '完善在线简历',
+            '完善简历',
+            '简历不完整',
+            '请先登录',
+            '登录后可',
+            '提示',
+            '知道了',
+            '确定',
+            '我知道了',
+        ];
+
+        // 不应该关闭的（这是沟通成功的窗口）
+        const PRESERVE_KEYWORDS = [
+            '沟通',
+            '发送',
+            '消息',
+            '聊天',
+        ];
+
+        function init() {
+            // 使用 MutationObserver 检测弹窗
+            popupObserver = new MutationObserver(() => {
+                checkAndClosePopups();
+            });
+
+            popupObserver.observe(document.body, {
+                childList: true,
+                subtree: true,
+            });
+        }
+
+        function checkAndClosePopups() {
+            const config = ConfigStore.load();
+            if (!config.enabled) return; // 仅在启用时处理
+
+            for (const sel of POPUP_SELECTORS) {
+                const popups = document.querySelectorAll(sel);
+                for (const popup of popups) {
+                    // 检查是否可见
+                    if (!isElementVisible(popup)) continue;
+
+                    const text = popup.textContent || '';
+
+                    // 检查是否包含应保留的关键词（沟通窗口）
+                    const shouldPreserve = PRESERVE_KEYWORDS.some(k => text.includes(k));
+                    if (shouldPreserve) continue;
+
+                    // 检查是否包含应关闭的关键词
+                    const shouldClose = AUTO_CLOSE_KEYWORDS.some(k => text.includes(k));
+                    if (!shouldClose) continue;
+
+                    // 查找关闭/确认按钮
+                    const closeBtn = findCloseButton(popup);
+                    if (closeBtn) {
+                        Logger.log(`检测到弹窗: "${text.substring(0, 30)}..."，自动关闭`);
+                        setTimeout(() => {
+                            try { closeBtn.click(); } catch (e) { /* 忽略 */ }
+                        }, 300 + Math.random() * 500);
+                    }
+                }
+            }
+        }
+
+        function findCloseButton(popup) {
+            // 查找确定/知道了/关闭按钮
+            const closeTexts = ['确定', '知道了', '我知道了', '关闭', '×', '确认', '好的', '知道了'];
+            const allBtns = popup.querySelectorAll('a, button, span[class*="btn"], div[class*="btn"]');
+            for (const btn of allBtns) {
+                const t = btn.textContent.trim();
+                if (closeTexts.some(ct => t === ct || t.includes(ct))) {
+                    return btn;
+                }
+            }
+            // 回退：找弹窗内第一个可见的 button
+            const firstBtn = popup.querySelector('button');
+            if (firstBtn && isElementVisible(firstBtn)) return firstBtn;
+            return null;
+        }
+
+        function isElementVisible(el) {
+            if (!el) return false;
+            const style = window.getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+        }
+
+        function destroy() {
+            if (popupObserver) {
+                popupObserver.disconnect();
+                popupObserver = null;
+            }
+        }
+
+        return { init, destroy, checkAndClosePopups };
+    })();
+
+    // ============================================================
+    //  DOM 监听器（MutationObserver）
+    //  检测 SPA 页面变化，触发职位重新扫描
+    // ============================================================
+
+    let domObserver = null;
+    let scanDebounceTimer = null;
+
+    function initObserver() {
+        if (domObserver) return;
+
+        domObserver = new MutationObserver(() => {
+            // 防抖：300ms 内的多次变化合并为一次扫描
+            if (scanDebounceTimer) clearTimeout(scanDebounceTimer);
+            scanDebounceTimer = setTimeout(() => {
+                const config = ConfigStore.load();
+                if (!config.enabled) return;
+
+                // 重新发现选择器（页面可能已切换）
+                JobScanner.discoverCardSelector();
+
+                // 刷新调度器队列
+                Scheduler.refreshQueue();
+
+                // 检查弹窗
+                PopupHandler.checkAndClosePopups();
+            }, 300);
+        });
+
+        domObserver.observe(document.body, {
+            childList: true,
+            subtree: true,
+        });
+
+        Logger.log('DOM 监听器已启动');
+    }
+
+    // ============================================================
+    //  主初始化
+    // ============================================================
+
     // 启动标志，防止重复初始化
     let initialized = false;
 
-    /**
-     * 主初始化函数
-     * 等待页面 DOM 就绪后，依次初始化各组件
-     */
     function init() {
         if (initialized) return;
         initialized = true;
@@ -1924,22 +2301,27 @@
         AntiDetection.initVisibilityListener();
         AntiDetection.startScrollTimer();
 
-        // 后续组件将在此处初始化
-        // Scheduler.init();
-        // initObserver();
+        // 初始化弹窗处理
+        PopupHandler.init();
+
+        // 启动 DOM 监听
+        initObserver();
+
+        // 如果配置为自动启动，则开始
+        if (config.enabled) {
+            Logger.log('自动启动模式，开始扫描...');
+            Scheduler.start();
+        }
+
+        Logger.log('初始化完成 ✅', 'success');
     }
 
     // 启动初始化
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);
     } else {
-        // DOM 已加载（SPA 场景），延迟一小段时间确保 React 渲染
-        setTimeout(init, 1000);
+        // DOM 已加载（SPA 场景），延迟一段时间确保 React 渲染完成
+        setTimeout(init, 1500);
     }
-
-    // 也监听 SPA 路由变化（BOSS 使用 React Router）
-    // 后续通过 MutationObserver 处理
-
-    Logger.log('脚本已注入，等待初始化...');
 
 })();
